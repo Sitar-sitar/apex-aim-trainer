@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ARMOR_TIERS, MODES } from '../data/modes';
 import {
   APEX_M_YAW,
+  MASTIFF_PELLET_OFFSETS,
   PK_PELLET_OFFSETS,
   apexFovToVerticalDeg,
   getWeaponOrFallback,
@@ -11,6 +12,7 @@ import type {
   DamagePopup,
   LiveHudState,
   ModeId,
+  MovementState,
   SessionResult,
   UserSettings,
   WeaponDefinition,
@@ -19,6 +21,9 @@ import type {
 import { SoundEngine } from './soundEngine';
 
 const DEG2RAD = Math.PI / 180;
+const STAND_EYE_HEIGHT = 1.65;
+const CROUCH_EYE_HEIGHT = 0.94;
+const SLIDE_EYE_HEIGHT = 0.82;
 
 type TargetBehavior =
   | 'close_strafe'
@@ -96,21 +101,33 @@ export class AimEngine {
   private camera: THREE.PerspectiveCamera;
   private raycaster = new THREE.Raycaster();
 
-  // Player state
-  private playerPos = new THREE.Vector3(0, 1.65, 7);
+  // Player movement, crouch, slide & air-strafe state
+  private playerPos = new THREE.Vector3(0, STAND_EYE_HEIGHT, 7);
   private playerVel = new THREE.Vector3();
+  private jumpOffsetY = 0;
   private yaw = 0;
   private pitch = 0;
+  private cameraRoll = 0;
   private isGrounded = true;
   private isCrouching = false;
-  private currentEyeHeight = 1.65;
+  private isSliding = false;
+  private slideTimer = 0;
+  private slideCooldown = 0;
+  private lurchWindowTimer = 0;
+  private currentEyeHeight = STAND_EYE_HEIGHT;
+  private crouchBlend = 0;
+  private movementState: MovementState = 'stand';
   private keys = new Set<string>();
 
-  // Weapon & firing state
+  // Weapon, burst & Nemesis ramp-up state
   private ammo = 27;
   private isReloading = false;
   private reloadTimer = 0;
   private fireCooldown = 0;
+  private burstRemaining = 0;
+  private burstQueued = false;
+  private nemesisCharge = 0;
+  private timeSinceNemesisBurst = 10;
   private isMouseDown = false;
   private shotQueued = false;
   private isAds = false;
@@ -252,6 +269,24 @@ export class AimEngine {
     return getWeaponOrFallback(this.weapons, this.weaponId);
   }
 
+  private isCrouchCode(code: string): boolean {
+    if (code === this.settings.crouchKey) return true;
+    // Always accept C and Left Ctrl as convenient secondary crouch keys
+    if (code === 'KeyC' || code === 'ControlLeft' || code === 'ControlRight') {
+      return true;
+    }
+    return false;
+  }
+
+  private isAnyCrouchKeyHeld(): boolean {
+    return (
+      this.keys.has(this.settings.crouchKey) ||
+      this.keys.has('KeyC') ||
+      this.keys.has('ControlLeft') ||
+      this.keys.has('ControlRight')
+    );
+  }
+
   public setWeapons(nextWeapons: WeaponDefinition[]) {
     this.weapons = nextWeapons;
     const active = this.getActiveWeapon();
@@ -313,6 +348,8 @@ export class AimEngine {
     this.isReloading = false;
     this.reloadTimer = 0;
     this.fireCooldown = 0.14;
+    this.burstRemaining = 0;
+    this.burstQueued = false;
     this.recoilShotIndex = 0;
     this.chokeProgress = 0;
     this.buildViewmodel(next);
@@ -350,9 +387,21 @@ export class AimEngine {
     this.ammo = this.getActiveWeapon().magSize;
     this.isReloading = false;
     this.reloadTimer = 0;
+    this.burstRemaining = 0;
+    this.burstQueued = false;
+    this.nemesisCharge = 0;
     this.recoilShotIndex = 0;
-    this.playerPos.set(0, 1.65, 7);
+    this.playerPos.set(0, STAND_EYE_HEIGHT, 7);
     this.playerVel.set(0, 0, 0);
+    this.jumpOffsetY = 0;
+    this.isGrounded = true;
+    this.isCrouching = false;
+    this.isSliding = false;
+    this.slideTimer = 0;
+    this.slideCooldown = 0;
+    this.currentEyeHeight = STAND_EYE_HEIGHT;
+    this.crouchBlend = 0;
+    this.cameraRoll = 0;
     this.yaw = 0;
     this.pitch = 0;
     this.damagePopups = [];
@@ -456,6 +505,18 @@ export class AimEngine {
     );
     upperAccent.position.set(0, 5.2, -35.4);
     this.scene.add(upperAccent);
+
+    // Subtle chest-height cover blocks at side edges to give visual reference when crouching/strafing
+    const pillarMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.75,
+      metalness: 0.2,
+    });
+    [-11.8, 11.8].forEach((px) => {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.25, 1.1), pillarMat);
+      box.position.set(px, 0.625, 5.2);
+      this.scene.add(box);
+    });
 
     const boxEdgeMat = new THREE.MeshBasicMaterial({
       color: 0x00f5d4,
@@ -902,6 +963,8 @@ export class AimEngine {
     if (!locked) {
       this.isMouseDown = false;
       this.isAds = false;
+      this.isCrouching = false;
+      this.isSliding = false;
       this.keys.clear();
     } else if (!this.sessionActive && !this.sessionEnded) {
       this.sessionActive = true;
@@ -939,6 +1002,9 @@ export class AimEngine {
     if (e.button === 0) {
       this.isMouseDown = true;
       this.shotQueued = true;
+      if (this.getActiveWeapon().burstCount > 1) {
+        this.burstQueued = true;
+      }
     } else if (e.button === 2) {
       if (this.settings.adsMode === 'toggle') {
         this.isAds = !this.isAds;
@@ -971,14 +1037,92 @@ export class AimEngine {
     this.setWeapon(this.weapons[nextIdx].id);
   };
 
+  private triggerCrouchStart() {
+    const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    // Initiate Apex slide when moving fast on ground and slide isn't fatigued
+    if (
+      this.isGrounded &&
+      !this.isSliding &&
+      this.slideCooldown <= 0 &&
+      horizSpeed >= 5.0
+    ) {
+      this.isSliding = true;
+      this.slideTimer = 0.78;
+      this.slideCooldown = 1.55;
+      const boostDir = new THREE.Vector3(this.playerVel.x, 0, this.playerVel.z).normalize();
+      this.playerVel.x = boostDir.x * 9.8;
+      this.playerVel.z = boostDir.z * 9.8;
+    }
+    this.isCrouching = true;
+  }
+
+  private applyAirLurch(code: string) {
+    if (this.isGrounded || this.lurchWindowTimer <= 0) return;
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const lurchDir = new THREE.Vector3();
+    if (code === 'KeyW') lurchDir.add(fwd);
+    else if (code === 'KeyS') lurchDir.sub(fwd);
+    else if (code === 'KeyD') lurchDir.add(rgt);
+    else if (code === 'KeyA') lurchDir.sub(rgt);
+    if (lurchDir.lengthSq() === 0) return;
+
+    const currentSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    const blend = 0.34;
+    const newDir = new THREE.Vector3(this.playerVel.x, 0, this.playerVel.z)
+      .normalize()
+      .multiplyScalar(1 - blend)
+      .addScaledVector(lurchDir.normalize(), blend)
+      .normalize();
+    const keptSpeed = Math.max(5.2, currentSpeed * 0.96);
+    this.playerVel.x = newDir.x * keptSpeed;
+    this.playerVel.z = newDir.z * keptSpeed;
+  }
+
   private onKeyDown = (e: KeyboardEvent) => {
     if (!this.isPointerLocked || this.sessionEnded) return;
     const code = e.code;
+
+    // Prevent browser shortcuts (Space scroll, Ctrl+R/A/S/D, Tab focus) during gameplay
+    if (
+      code === 'Space' ||
+      code === 'Tab' ||
+      code === 'KeyW' ||
+      code === 'KeyA' ||
+      code === 'KeyS' ||
+      code === 'KeyD' ||
+      code === 'KeyC' ||
+      code === 'KeyR' ||
+      code === 'KeyG' ||
+      code === 'ControlLeft' ||
+      code === 'ControlRight' ||
+      code === 'ShiftLeft' ||
+      /^Digit[0-9]$/.test(code)
+    ) {
+      e.preventDefault();
+    }
+
+    const wasDown = this.keys.has(code);
     this.keys.add(code);
 
+    // Apex MnK tap-strafe / directional lurch on fresh directional press shortly after jump
+    if (
+      !wasDown &&
+      (code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD')
+    ) {
+      this.applyAirLurch(code);
+    }
+
     if (code === 'Space' && this.isGrounded) {
-      this.playerVel.y = 6.2;
+      // Slide-jump preserves extra horizontal speed and clears slide state
+      const wasSlide = this.isSliding;
+      this.isSliding = false;
+      if (this.settings.crouchMode === 'toggle') {
+        this.isCrouching = false;
+      }
+      this.playerVel.y = wasSlide ? 6.6 : 6.2;
       this.isGrounded = false;
+      this.lurchWindowTimer = 0.45;
     } else if (code === 'KeyR') {
       this.startReload();
     } else if (/^Digit[1-9]$/.test(code)) {
@@ -986,11 +1130,24 @@ export class AimEngine {
       if (slot >= 0 && slot < this.weapons.length) {
         this.setWeapon(this.weapons[slot].id);
       }
-    } else if (code === 'KeyC' || code === 'ControlLeft') {
-      if (this.settings.crouchMode === 'toggle' && !e.repeat) {
-        this.isCrouching = !this.isCrouching;
-      } else if (this.settings.crouchMode === 'hold') {
-        this.isCrouching = true;
+    } else if (code === 'Digit0' && this.weapons.length >= 10) {
+      this.setWeapon(this.weapons[9].id);
+    } else if (this.isCrouchCode(code)) {
+      if (this.settings.crouchMode === 'toggle') {
+        if (!wasDown && !e.repeat) {
+          if (this.isCrouching) {
+            this.isCrouching = false;
+            this.isSliding = false;
+          } else {
+            this.triggerCrouchStart();
+          }
+        }
+      } else {
+        if (!wasDown) {
+          this.triggerCrouchStart();
+        } else {
+          this.isCrouching = true;
+        }
       }
     } else if (code === 'KeyG' && this.modeId === 'firing_range') {
       this.clearRecoilWall();
@@ -1000,12 +1157,10 @@ export class AimEngine {
   private onKeyUp = (e: KeyboardEvent) => {
     const code = e.code;
     this.keys.delete(code);
-    if (
-      (code === 'KeyC' || code === 'ControlLeft') &&
-      this.settings.crouchMode === 'hold'
-    ) {
-      if (!this.keys.has('KeyC') && !this.keys.has('ControlLeft')) {
+    if (this.isCrouchCode(code) && this.settings.crouchMode === 'hold') {
+      if (!this.isAnyCrouchKeyHeld()) {
         this.isCrouching = false;
+        this.isSliding = false;
       }
     }
   };
@@ -1042,6 +1197,8 @@ export class AimEngine {
     if (this.isReloading || this.ammo >= weapon.magSize) return;
     this.isReloading = true;
     this.reloadTimer = weapon.reloadSec;
+    this.burstRemaining = 0;
+    this.burstQueued = false;
     this.recoilShotIndex = 0;
     this.sound.playReload();
     for (const t of this.targets) {
@@ -1051,7 +1208,7 @@ export class AimEngine {
     }
   }
 
-  private fireShot() {
+  private fireShot(isFinalBurstRound = false) {
     const weapon = this.getActiveWeapon();
     if (this.isReloading) return;
     if (this.ammo <= 0) {
@@ -1060,7 +1217,20 @@ export class AimEngine {
     }
 
     this.ammo--;
-    this.fireCooldown = 60 / weapon.rpm;
+    if (weapon.burstCount > 1 && isFinalBurstRound) {
+      // Nemesis energy charge speeds up inter-burst delay up to ~52% faster at 100%
+      if (weapon.hasRampUp) {
+        this.nemesisCharge = Math.min(1, this.nemesisCharge + 0.165);
+        this.timeSinceNemesisBurst = 0;
+      }
+      const rampFactor = weapon.hasRampUp
+        ? 1 - this.nemesisCharge * 0.52
+        : 1;
+      this.fireCooldown = Math.max(0.08, weapon.burstDelaySec * rampFactor);
+    } else {
+      this.fireCooldown = 60 / weapon.rpm;
+    }
+
     this.timeSinceLastShot = 0;
     this.totalPrimaryShots++;
     this.sound.playShot(weapon.archetype);
@@ -1081,12 +1251,16 @@ export class AimEngine {
       this.vmRecoilPitch + (weapon.isAuto ? 0.03 : 0.095)
     );
 
+    // Apex hipfire tightening while crouched on ground!
     let spreadDeg = this.isAds ? weapon.adsSpreadDeg : weapon.hipSpreadDeg;
+    if (!this.isAds && this.isCrouching && this.isGrounded) {
+      spreadDeg *= 0.65;
+    }
     if (weapon.hasChoke && this.isAds) {
       spreadDeg = weapon.adsSpreadDeg * (1 - this.chokeProgress * 0.72);
     }
     if (!this.isGrounded) {
-      spreadDeg += 1.4;
+      spreadDeg += 1.35;
     }
 
     const targetMeshes: THREE.Object3D[] = [];
@@ -1127,10 +1301,14 @@ export class AimEngine {
       this.shotsFired++;
       let dxDeg = 0;
       let dyDeg = 0;
-      if (weapon.archetype === 'shotgun' && pellets > 1) {
+      if (weapon.spreadPattern === 'star' && pellets > 1) {
         const [ox, oy] = PK_PELLET_OFFSETS[p % PK_PELLET_OFFSETS.length];
-        dxDeg = ox * spreadDeg + (Math.random() - 0.5) * 0.18;
-        dyDeg = oy * spreadDeg + (Math.random() - 0.5) * 0.18;
+        dxDeg = ox * spreadDeg + (Math.random() - 0.5) * 0.16;
+        dyDeg = oy * spreadDeg + (Math.random() - 0.5) * 0.16;
+      } else if (weapon.spreadPattern === 'horizontal' && pellets > 1) {
+        const [ox, oy] = MASTIFF_PELLET_OFFSETS[p % MASTIFF_PELLET_OFFSETS.length];
+        dxDeg = ox * spreadDeg + (Math.random() - 0.5) * 0.14;
+        dyDeg = oy * (spreadDeg * 0.25) + (Math.random() - 0.5) * 0.12;
       } else {
         const angle = Math.random() * Math.PI * 2;
         const radius = Math.sqrt(Math.random()) * spreadDeg;
@@ -1181,7 +1359,7 @@ export class AimEngine {
         }
       }
 
-      if (pellets === 1 || p % 3 === 0) {
+      if (pellets === 1 || p % 2 === 0) {
         this.spawnTracer(
           muzzleOrigin,
           endPoint,
@@ -1320,6 +1498,7 @@ export class AimEngine {
     }
 
     if (this.ammo === 0) {
+      this.burstRemaining = 0;
       this.startReload();
     }
   }
@@ -1492,44 +1671,149 @@ export class AimEngine {
     if (this.keys.has('KeyD')) rightInput += 1;
     if (this.keys.has('KeyA')) rightInput -= 1;
 
-    const moveDir = new THREE.Vector3();
+    if (this.slideCooldown > 0) {
+      this.slideCooldown = Math.max(0, this.slideCooldown - dt);
+    }
+    if (this.lurchWindowTimer > 0) {
+      this.lurchWindowTimer = Math.max(0, this.lurchWindowTimer - dt);
+    }
+
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const wishDir = new THREE.Vector3();
     if (forwardInput !== 0 || rightInput !== 0) {
-      const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-      const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-      moveDir
+      wishDir
         .addScaledVector(fwd, forwardInput)
         .addScaledVector(rgt, rightInput)
         .normalize();
     }
 
-    let speed = 6.3;
-    if (this.isCrouching) speed *= 0.56;
-    if (this.isAds) speed *= weapon.adsStrafeMult;
+    if (this.isGrounded) {
+      if (this.isSliding) {
+        this.slideTimer -= dt;
+        // Low-friction slide deceleration + slight lateral steer
+        const friction = Math.exp(-2.15 * dt);
+        this.playerVel.x *= friction;
+        this.playerVel.z *= friction;
+        if (rightInput !== 0) {
+          this.playerVel.addScaledVector(rgt, rightInput * 3.8 * dt);
+        }
+        const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+        if (this.slideTimer <= 0 || horizSpeed < 3.4 || !this.isCrouching) {
+          this.isSliding = false;
+        }
+      } else {
+        // Crisp Apex ground strafe & crouch-strafe
+        let targetSpeed = 6.6;
+        if (this.isCrouching) {
+          targetSpeed *= 0.56;
+        }
+        if (this.isAds) {
+          targetSpeed *= weapon.adsStrafeMult;
+        }
 
-    const accel = this.isGrounded ? 18 : 5;
-    const targetVx = moveDir.x * speed;
-    const targetVz = moveDir.z * speed;
-    this.playerVel.x += (targetVx - this.playerVel.x) * Math.min(1, accel * dt);
-    this.playerVel.z += (targetVz - this.playerVel.z) * Math.min(1, accel * dt);
-
-    this.playerVel.y -= 18.5 * dt;
-    this.playerPos.addScaledVector(this.playerVel, dt);
-
-    const targetEye = this.isCrouching ? 1.08 : 1.65;
-    this.currentEyeHeight += (targetEye - this.currentEyeHeight) * Math.min(1, 16 * dt);
-
-    if (this.playerPos.y <= this.currentEyeHeight) {
-      this.playerPos.y = this.currentEyeHeight;
-      this.playerVel.y = 0;
-      this.isGrounded = true;
+        const groundAccel = wishDir.lengthSq() > 0 ? 28 : 22;
+        const targetVx = wishDir.x * targetSpeed;
+        const targetVz = wishDir.z * targetSpeed;
+        const blend = Math.min(1, groundAccel * dt);
+        this.playerVel.x += (targetVx - this.playerVel.x) * blend;
+        this.playerVel.z += (targetVz - this.playerVel.z) * blend;
+      }
+    } else {
+      // Source Engine Air-Strafing: curve mid-air smoothly when strafing + turning mouse
+      if (wishDir.lengthSq() > 0) {
+        const currentProj =
+          this.playerVel.x * wishDir.x + this.playerVel.z * wishDir.z;
+        const airWishCap = 2.6;
+        const addSpeed = airWishCap - currentProj;
+        if (addSpeed > 0) {
+          const accelSpeed = Math.min(addSpeed, 22 * dt);
+          this.playerVel.x += wishDir.x * accelSpeed;
+          this.playerVel.z += wishDir.z * accelSpeed;
+        }
+      }
+      // Cap extreme airborne speed inside training bay
+      const horiz = Math.hypot(this.playerVel.x, this.playerVel.z);
+      if (horiz > 10.5) {
+        const s = 10.5 / horiz;
+        this.playerVel.x *= s;
+        this.playerVel.z *= s;
+      }
     }
 
-    this.playerPos.x = Math.max(-10.5, Math.min(10.5, this.playerPos.x));
-    this.playerPos.z = Math.max(-1.0, Math.min(11.5, this.playerPos.z));
+    // Vertical jump / gravity physics decoupled from grounded eye height!
+    if (!this.isGrounded) {
+      this.playerVel.y -= 18.5 * dt;
+      this.jumpOffsetY += this.playerVel.y * dt;
+      if (this.jumpOffsetY <= 0) {
+        this.jumpOffsetY = 0;
+        this.playerVel.y = 0;
+        this.isGrounded = true;
+        // Landing while holding crouch at speed initiates a momentum slide
+        if (
+          this.isCrouching &&
+          this.slideCooldown <= 0 &&
+          Math.hypot(this.playerVel.x, this.playerVel.z) >= 5.4
+        ) {
+          this.isSliding = true;
+          this.slideTimer = 0.65;
+          this.slideCooldown = 1.5;
+        }
+      }
+    }
+
+    // Apply horizontal displacement
+    this.playerPos.x += this.playerVel.x * dt;
+    this.playerPos.z += this.playerVel.z * dt;
+
+    // Keep player inside tactical shooting bay
+    if (this.playerPos.x < -10.5) {
+      this.playerPos.x = -10.5;
+      this.playerVel.x = Math.max(0, this.playerVel.x);
+    } else if (this.playerPos.x > 10.5) {
+      this.playerPos.x = 10.5;
+      this.playerVel.x = Math.min(0, this.playerVel.x);
+    }
+    if (this.playerPos.z < -1.0) {
+      this.playerPos.z = -1.0;
+      this.playerVel.z = Math.max(0, this.playerVel.z);
+    } else if (this.playerPos.z > 11.5) {
+      this.playerPos.z = 11.5;
+      this.playerVel.z = Math.min(0, this.playerVel.z);
+    }
+
+    // Instant, snappy grounded eye-height transition for crouch-spam & slide
+    const targetEye = this.isSliding
+      ? SLIDE_EYE_HEIGHT
+      : this.isCrouching
+        ? CROUCH_EYE_HEIGHT
+        : STAND_EYE_HEIGHT;
+    this.currentEyeHeight +=
+      (targetEye - this.currentEyeHeight) * Math.min(1, 26 * dt);
+    this.crouchBlend +=
+      ((this.isCrouching || this.isSliding ? 1 : 0) - this.crouchBlend) *
+      Math.min(1, 22 * dt);
+
+    this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
+
+    // Subtle tactical camera roll on lateral strafe & slide
+    const targetRoll = this.isSliding
+      ? -0.036 * (rightInput === 0 ? 1 : rightInput)
+      : -0.014 * rightInput;
+    this.cameraRoll += (targetRoll - this.cameraRoll) * Math.min(1, 14 * dt);
+
+    this.movementState = !this.isGrounded
+      ? 'air'
+      : this.isSliding
+        ? 'slide'
+        : this.isCrouching
+          ? 'crouch'
+          : 'stand';
 
     this.camera.position.copy(this.playerPos);
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
+    this.camera.rotation.z = this.cameraRoll;
   }
 
   private updateWeaponState(dt: number) {
@@ -1543,6 +1827,12 @@ export class AimEngine {
       this.chokeProgress = Math.min(1, this.chokeProgress + dt / 1.15);
     } else {
       this.chokeProgress = Math.max(0, this.chokeProgress - dt * 2.5);
+    }
+
+    // Nemesis energy charge decay after 5 seconds idle (15% per second)
+    this.timeSinceNemesisBurst += dt;
+    if (this.timeSinceNemesisBurst > 5.0 && this.nemesisCharge > 0) {
+      this.nemesisCharge = Math.max(0, this.nemesisCharge - 0.15 * dt);
     }
 
     if (this.isReloading) {
@@ -1559,7 +1849,7 @@ export class AimEngine {
     }
     this.timeSinceLastShot += dt;
 
-    if (this.timeSinceLastShot > 0.24) {
+    if (this.timeSinceLastShot > (weapon.burstCount > 1 ? 0.45 : 0.24)) {
       this.recoilShotIndex = 0;
     }
 
@@ -1570,7 +1860,27 @@ export class AimEngine {
     }
 
     if (!this.isReloading && this.fireCooldown <= 0) {
-      if (weapon.isAuto && this.isMouseDown) {
+      if (weapon.burstCount > 1) {
+        // Continue an active burst regardless of trigger release
+        if (this.burstRemaining > 0) {
+          this.burstRemaining--;
+          const isFinal = this.burstRemaining === 0 || this.ammo <= 1;
+          this.fireShot(isFinal);
+        } else if (
+          (weapon.isAuto && this.isMouseDown) ||
+          this.burstQueued
+        ) {
+          this.burstQueued = false;
+          const count = Math.min(weapon.burstCount, this.ammo);
+          if (count > 0) {
+            this.burstRemaining = count - 1;
+            const isFinal = this.burstRemaining === 0;
+            this.fireShot(isFinal);
+          } else {
+            this.startReload();
+          }
+        }
+      } else if (weapon.isAuto && this.isMouseDown) {
         this.fireShot();
       } else if (!weapon.isAuto && this.shotQueued) {
         this.shotQueued = false;
@@ -1692,15 +2002,20 @@ export class AimEngine {
   }
 
   private updateVisuals(dt: number) {
-    this.vmSwayTime += dt * (this.keys.size > 0 ? 9 : 2.2);
-    const swayAmt = this.isAds ? 0.002 : 0.008;
+    const moveSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    this.vmSwayTime += dt * (moveSpeed > 0.6 ? 9.5 : 2.2);
+    const swayAmt = this.isAds ? 0.0018 : 0.0075;
     const sx = Math.cos(this.vmSwayTime) * swayAmt;
     const sy = Math.abs(Math.sin(this.vmSwayTime)) * swayAmt;
 
     this.vmRecoilZ *= Math.exp(-18 * dt);
     this.vmRecoilPitch *= Math.exp(-16 * dt);
 
-    const hipPos = new THREE.Vector3(0.24, -0.22, -0.46);
+    const hipPos = new THREE.Vector3(
+      0.24 - this.crouchBlend * 0.03,
+      -0.22 - this.crouchBlend * 0.025,
+      -0.46
+    );
     const adsPos = new THREE.Vector3(0.0, -0.145, -0.34);
     const vmPos = hipPos.lerp(adsPos, this.adsBlend);
     vmPos.x += sx;
@@ -1710,7 +2025,8 @@ export class AimEngine {
     this.viewmodelGroup.rotation.set(
       this.vmRecoilPitch - (this.isReloading ? 0.55 : 0),
       0,
-      this.isReloading ? 0.45 : 0
+      (this.isReloading ? 0.45 : 0) +
+        (1 - this.adsBlend) * this.crouchBlend * (this.isSliding ? 0.24 : 0.14)
     );
 
     if (this.muzzleFlashTimer > 0) {
@@ -1830,8 +2146,11 @@ export class AimEngine {
     let dynSpread = 0;
     if (this.settings.crosshairDynamic) {
       const hipFactor = 1 - this.adsBlend;
+      const crouchTighten = this.isCrouching && this.isGrounded ? 0.65 : 1.0;
       dynSpread =
-        hipFactor * (weapon.hipSpreadDeg * 4 + moveSpeed * 1.4) +
+        hipFactor *
+          crouchTighten *
+          (weapon.hipSpreadDeg * 4 + moveSpeed * 1.2) +
         (this.timeSinceLastShot < 0.14 ? 5 : 0);
     }
 
@@ -1850,6 +2169,17 @@ export class AimEngine {
         : 0,
       isAds: this.isAds,
       isCrouching: this.isCrouching,
+      movementState: this.movementState,
+      moveSpeedMps: Number(moveSpeed.toFixed(1)),
+      activeKeys: {
+        w: this.keys.has('KeyW'),
+        a: this.keys.has('KeyA'),
+        s: this.keys.has('KeyS'),
+        d: this.keys.has('KeyD'),
+        crouch: this.isCrouching || this.isSliding,
+        jump: !this.isGrounded,
+      },
+      nemesisCharge: this.nemesisCharge,
       weaponId: weapon.id,
       accuracy,
       headshotRate,

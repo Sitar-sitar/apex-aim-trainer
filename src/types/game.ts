@@ -9,6 +9,7 @@ export type ModeId =
 export type WeaponId = string;
 
 export type WeaponArchetype = 'smg' | 'ar' | 'pistol' | 'shotgun';
+export type SpreadPattern = 'cone' | 'star' | 'horizontal';
 
 export interface RecoilStep {
   dx: number;
@@ -19,7 +20,9 @@ export type ArmorTier = 'white' | 'blue' | 'purple' | 'red';
 
 export type AdsMode = 'hold' | 'toggle';
 export type CrouchMode = 'hold' | 'toggle';
+export type CrouchKey = 'KeyC' | 'ControlLeft' | 'ShiftLeft';
 export type DamageNumberMode = 'stacking' | 'floating';
+export type MovementState = 'stand' | 'crouch' | 'slide' | 'air';
 
 export interface UserSettings {
   apexSens: number;
@@ -28,6 +31,7 @@ export interface UserSettings {
   fov: number;
   adsMode: AdsMode;
   crouchMode: CrouchMode;
+  crouchKey: CrouchKey;
   recoilEnabled: boolean;
   recoilSmoothingEnabled: boolean;
   soundVolume: number;
@@ -49,12 +53,16 @@ export interface WeaponDefinition {
   inspiredBy: string;
   description: string;
   archetype: WeaponArchetype;
+  spreadPattern: SpreadPattern;
   rpm: number;
   magSize: number;
   reloadSec: number;
   bodyDamage: number;
   headDamage: number;
   pellets: number;
+  burstCount: number;
+  burstDelaySec: number;
+  hasRampUp: boolean;
   adsZoom: number;
   adsStrafeMult: number;
   hipSpreadDeg: number;
@@ -72,6 +80,12 @@ export interface WeaponDefinition {
   accentColor: string;
   /** Runtime flag indicating user-modified or custom weapon */
   isCustom?: boolean;
+}
+
+export interface WeaponCatalogFile {
+  patchVersion: string;
+  updatedAt: string;
+  weapons: WeaponDefinition[];
 }
 
 export interface ModeDefinition {
@@ -117,6 +131,17 @@ export interface LiveHudState {
   reloadProgress: number;
   isAds: boolean;
   isCrouching: boolean;
+  movementState: MovementState;
+  moveSpeedMps: number;
+  activeKeys: {
+    w: boolean;
+    a: boolean;
+    s: boolean;
+    d: boolean;
+    crouch: boolean;
+    jump: boolean;
+  };
+  nemesisCharge: number;
   weaponId: WeaponId;
   accuracy: number;
   headshotRate: number;

@@ -506,6 +506,57 @@ export const WeaponEditorModal: React.FC<Props> = ({
                   className="mt-1 w-full rounded bg-slate-900 px-2 py-1 font-mono-num text-xs text-white border border-slate-700"
                 />
               </div>
+
+              <div className="rounded-lg border border-slate-800 bg-[#0b0f18] p-2.5">
+                <label className="text-[10px] text-slate-400">
+                  バースト発数 (1=通常)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={6}
+                  value={draft.burstCount}
+                  onChange={(e) =>
+                    updateField('burstCount', Number(e.target.value))
+                  }
+                  className="mt-1 w-full rounded bg-slate-900 px-2 py-1 font-mono-num text-xs text-white border border-slate-700"
+                />
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#0b0f18] p-2.5">
+                <label className="text-[10px] text-slate-400">
+                  バースト間隔 (秒)
+                </label>
+                <input
+                  type="number"
+                  step="0.02"
+                  min={0}
+                  max={1.5}
+                  value={draft.burstDelaySec}
+                  onChange={(e) =>
+                    updateField('burstDelaySec', Number(e.target.value))
+                  }
+                  className="mt-1 w-full rounded bg-slate-900 px-2 py-1 font-mono-num text-xs text-white border border-slate-700"
+                />
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-[#0b0f18] p-2.5 sm:col-span-2">
+                <label className="text-[10px] text-slate-400">
+                  拡散パターン形状
+                </label>
+                <select
+                  value={draft.spreadPattern}
+                  onChange={(e) =>
+                    updateField(
+                      'spreadPattern',
+                      e.target.value as 'cone' | 'star' | 'horizontal'
+                    )
+                  }
+                  className="mt-1 w-full rounded bg-slate-900 px-2 py-1 text-xs text-white border border-slate-700"
+                >
+                  <option value="cone">通常円形 (SMG / AR / Pistol)</option>
+                  <option value="star">星型11発 (Peacekeeper系)</option>
+                  <option value="horizontal">横一列8発 (Mastiff系)</option>
+                </select>
+              </div>
             </div>
 
             {/* Flags & Accent color */}
@@ -518,7 +569,16 @@ export const WeaponEditorModal: React.FC<Props> = ({
                     onChange={(e) => updateField('isAuto', e.target.checked)}
                     className="accent-rose-500"
                   />
-                  <span>フルオート連射</span>
+                  <span>長押し連射（オート/連続バースト）</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.hasRampUp}
+                    onChange={(e) => updateField('hasRampUp', e.target.checked)}
+                    className="accent-lime-400"
+                  />
+                  <span>エネルギーチャージ加速 (ネメシス型)</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input

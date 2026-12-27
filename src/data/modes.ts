@@ -135,6 +135,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   fov: 104,
   adsMode: 'hold',
   crouchMode: 'hold',
+  crouchKey: 'KeyC',
   recoilEnabled: true,
   recoilSmoothingEnabled: true,
   soundVolume: 0.65,

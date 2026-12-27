@@ -13,15 +13,17 @@ rules_version = '2';
 // 2. Collection user_settings/{userId} (doc ID == Firebase Auth UID)
 //    Fields: ownerId (string == userId, immutable), apexSens (0.1..20), adsMultiplier (0.2..3.0),
 //            mouseDpi (100..25600), fov (70..110), adsMode (hold|toggle), crouchMode (hold|toggle),
-//            recoilEnabled (bool), recoilSmoothingEnabled (bool), soundVolume (0..1),
-//            showDamageNumbers (bool), damageNumberMode (stacking|floating), showRecoilGraph (bool),
-//            crosshairColor (#RRGGBB), crosshairSize (2..24), crosshairThickness (1..6),
-//            crosshairGap (0..20), crosshairDot (bool), crosshairDynamic (bool), updatedAt (timestamp == request.time)
+//            crouchKey (KeyC|ControlLeft|ShiftLeft), recoilEnabled (bool), recoilSmoothingEnabled (bool),
+//            soundVolume (0..1), showDamageNumbers (bool), damageNumberMode (stacking|floating),
+//            showRecoilGraph (bool), crosshairColor (#RRGGBB), crosshairSize (2..24),
+//            crosshairThickness (1..6), crosshairGap (0..20), crosshairDot (bool),
+//            crosshairDynamic (bool), updatedAt (timestamp == request.time)
 // 3. Collection user_weapons/{weaponDocId} (doc ID == "{uid}_{weaponId}")
 //    Fields: ownerId (string, immutable), id (slug string 2..40, immutable), name (1..40),
 //            category (1..30), inspiredBy (1..40), description (1..240), archetype (smg|ar|pistol|shotgun),
-//            rpm (30..1800), magSize (1..60), reloadSec (0.3..6.0), bodyDamage (1..200),
-//            headDamage (1..400), pellets (1..16), adsZoom (1.0..4.0), adsStrafeMult (0.25..1.2),
+//            spreadPattern (cone|star|horizontal), rpm (30..1800), magSize (1..60), reloadSec (0.3..6.0),
+//            bodyDamage (1..200), headDamage (1..400), pellets (1..16), burstCount (1..6),
+//            burstDelaySec (0..1.5), hasRampUp (bool), adsZoom (1.0..4.0), adsStrafeMult (0.25..1.2),
 //            hipSpreadDeg (0..12), adsSpreadDeg (0..12), isAuto (bool), hasChoke (bool),
 //            recoilPattern (string 3..960, semicolon-delimited 1..60 dx,dy pairs in [-5, 5]),
 //            smoothingMinDegPerSec (0.5..25), smoothingFullDegPerSec (>=min..40),
@@ -124,14 +126,14 @@ service cloud.firestore {
     function isValidUserSettings(data) {
       return data.keys().hasAll([
           'ownerId', 'apexSens', 'adsMultiplier', 'mouseDpi', 'fov',
-          'adsMode', 'crouchMode', 'recoilEnabled', 'recoilSmoothingEnabled',
+          'adsMode', 'crouchMode', 'crouchKey', 'recoilEnabled', 'recoilSmoothingEnabled',
           'soundVolume', 'showDamageNumbers', 'damageNumberMode', 'showRecoilGraph',
           'crosshairColor', 'crosshairSize', 'crosshairThickness', 'crosshairGap',
           'crosshairDot', 'crosshairDynamic', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'apexSens', 'adsMultiplier', 'mouseDpi', 'fov',
-          'adsMode', 'crouchMode', 'recoilEnabled', 'recoilSmoothingEnabled',
+          'adsMode', 'crouchMode', 'crouchKey', 'recoilEnabled', 'recoilSmoothingEnabled',
           'soundVolume', 'showDamageNumbers', 'damageNumberMode', 'showRecoilGraph',
           'crosshairColor', 'crosshairSize', 'crosshairThickness', 'crosshairGap',
           'crosshairDot', 'crosshairDynamic', 'updatedAt'
@@ -143,6 +145,7 @@ service cloud.firestore {
         && isInRange(data.fov, 70, 110)
         && data.adsMode in ['hold', 'toggle']
         && data.crouchMode in ['hold', 'toggle']
+        && data.crouchKey in ['KeyC', 'ControlLeft', 'ShiftLeft']
         && data.recoilEnabled is bool
         && data.recoilSmoothingEnabled is bool
         && isInRange(data.soundVolume, 0, 1)
@@ -162,16 +165,18 @@ service cloud.firestore {
     function isValidUserWeapon(data) {
       return data.keys().hasAll([
           'ownerId', 'id', 'name', 'category', 'inspiredBy', 'description',
-          'archetype', 'rpm', 'magSize', 'reloadSec', 'bodyDamage', 'headDamage',
-          'pellets', 'adsZoom', 'adsStrafeMult', 'hipSpreadDeg', 'adsSpreadDeg',
+          'archetype', 'spreadPattern', 'rpm', 'magSize', 'reloadSec', 'bodyDamage', 'headDamage',
+          'pellets', 'burstCount', 'burstDelaySec', 'hasRampUp',
+          'adsZoom', 'adsStrafeMult', 'hipSpreadDeg', 'adsSpreadDeg',
           'isAuto', 'hasChoke', 'recoilPattern',
           'smoothingMinDegPerSec', 'smoothingFullDegPerSec', 'smoothingMaxReduction',
           'accentColor', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'id', 'name', 'category', 'inspiredBy', 'description',
-          'archetype', 'rpm', 'magSize', 'reloadSec', 'bodyDamage', 'headDamage',
-          'pellets', 'adsZoom', 'adsStrafeMult', 'hipSpreadDeg', 'adsSpreadDeg',
+          'archetype', 'spreadPattern', 'rpm', 'magSize', 'reloadSec', 'bodyDamage', 'headDamage',
+          'pellets', 'burstCount', 'burstDelaySec', 'hasRampUp',
+          'adsZoom', 'adsStrafeMult', 'hipSpreadDeg', 'adsSpreadDeg',
           'isAuto', 'hasChoke', 'recoilPattern',
           'smoothingMinDegPerSec', 'smoothingFullDegPerSec', 'smoothingMaxReduction',
           'accentColor', 'updatedAt'
@@ -183,12 +188,16 @@ service cloud.firestore {
         && data.inspiredBy is string && data.inspiredBy.size() >= 1 && data.inspiredBy.size() <= 40
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 240
         && data.archetype in ['smg', 'ar', 'pistol', 'shotgun']
+        && data.spreadPattern in ['cone', 'star', 'horizontal']
         && isInRange(data.rpm, 30, 1800)
         && isInRange(data.magSize, 1, 60)
         && isInRange(data.reloadSec, 0.3, 6.0)
         && isInRange(data.bodyDamage, 1, 200)
         && isInRange(data.headDamage, 1, 400)
         && isInRange(data.pellets, 1, 16)
+        && isInRange(data.burstCount, 1, 6)
+        && isInRange(data.burstDelaySec, 0, 1.5)
+        && data.hasRampUp is bool
         && isInRange(data.adsZoom, 1.0, 4.0)
         && isInRange(data.adsStrafeMult, 0.25, 1.2)
         && isInRange(data.hipSpreadDeg, 0, 12)

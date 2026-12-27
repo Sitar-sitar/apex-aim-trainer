@@ -3,6 +3,7 @@ import {
   Eraser,
   Flag,
   Home,
+  Maximize2,
   MousePointerClick,
   RotateCcw,
   Shield,
@@ -15,6 +16,7 @@ import { getWeaponOrFallback } from '../data/weapons';
 import { AimEngine } from '../engine/aimEngine';
 import type {
   ArmorTier,
+  CrouchKey,
   LiveHudState,
   ModeId,
   SessionResult,
@@ -49,6 +51,17 @@ const INITIAL_HUD: LiveHudState = {
   reloadProgress: 0,
   isAds: false,
   isCrouching: false,
+  movementState: 'stand',
+  moveSpeedMps: 0,
+  activeKeys: {
+    w: false,
+    a: false,
+    s: false,
+    d: false,
+    crouch: false,
+    jump: false,
+  },
+  nemesisCharge: 0,
   weaponId: 'r99_smg',
   accuracy: 0,
   headshotRate: 0,
@@ -68,6 +81,12 @@ const INITIAL_HUD: LiveHudState = {
   damagePopups: [],
 };
 
+function formatCrouchKeyLabel(key: CrouchKey): string {
+  if (key === 'ShiftLeft') return 'Shift / C';
+  if (key === 'ControlLeft') return 'Ctrl / C';
+  return 'C / Ctrl';
+}
+
 export const TrainingArena: React.FC<Props> = ({
   modeId,
   weapons,
@@ -81,6 +100,7 @@ export const TrainingArena: React.FC<Props> = ({
   onSessionComplete,
   onExitToLobby,
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<AimEngine | null>(null);
   const initialWeapon = getWeaponOrFallback(weapons, initialWeaponId);
@@ -141,6 +161,31 @@ export const TrainingArena: React.FC<Props> = ({
     engineRef.current?.requestLock();
   };
 
+  const handleFullscreenAndStart = async () => {
+    try {
+      if (!document.fullscreenElement && containerRef.current) {
+        await containerRef.current.requestFullscreen();
+        const nav = navigator as Navigator & {
+          keyboard?: { lock?: (keys?: string[]) => Promise<void> };
+        };
+        nav.keyboard?.lock?.([
+          'KeyW',
+          'KeyA',
+          'KeyS',
+          'KeyD',
+          'KeyC',
+          'KeyR',
+          'Space',
+          'ControlLeft',
+          'ShiftLeft',
+        ]).catch(() => {});
+      }
+    } catch {
+      // Ignore fullscreen denials
+    }
+    engineRef.current?.requestLock();
+  };
+
   const handleReset = () => {
     engineRef.current?.resetSession();
     engineRef.current?.requestLock();
@@ -157,8 +202,20 @@ export const TrainingArena: React.FC<Props> = ({
     settings.recoilSmoothingEnabled &&
     hud.smoothingFactor >= 0.35;
 
+  const stateBadgeColor =
+    hud.movementState === 'slide'
+      ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+      : hud.movementState === 'crouch'
+        ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+        : hud.movementState === 'air'
+          ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
+          : 'border-slate-700 bg-slate-900/80 text-slate-400';
+
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#0b0f17] select-none">
+    <div
+      ref={containerRef}
+      className="relative h-screen w-screen overflow-hidden bg-[#0b0f17] select-none"
+    >
       <div ref={mountRef} className="h-full w-full" />
 
       {isLocked && (
@@ -357,7 +414,7 @@ export const TrainingArena: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="hidden md:block rounded-lg border border-slate-700/75 bg-[#0b0f18]/85 p-2 backdrop-blur-sm">
+          <div className="hidden lg:block rounded-lg border border-slate-700/75 bg-[#0b0f18]/85 p-2 backdrop-blur-sm">
             <RecoilPatternPreview
               weapon={activeWeapon}
               recoilSmoothingEnabled={
@@ -370,10 +427,69 @@ export const TrainingArena: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Bottom-Right: Weapon & Ammo */}
+      {/* Bottom-Center: Live MnK Crouch & Strafe Input Visualizer */}
+      <div className="pointer-events-none fixed bottom-5 left-1/2 z-20 -translate-x-1/2 hidden sm:flex items-center gap-3 rounded-lg border border-slate-700/70 bg-[#0b0f18]/80 px-3.5 py-2 backdrop-blur-sm">
+        <div className="flex flex-col items-center gap-1 font-mono-num text-[10px] font-bold">
+          <div
+            className={`flex h-5 w-5 items-center justify-center rounded border ${
+              hud.activeKeys.w
+                ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4]'
+                : 'border-slate-700 bg-slate-900/90 text-slate-500'
+            }`}
+          >
+            W
+          </div>
+          <div className="flex gap-1">
+            {(['a', 's', 'd'] as const).map((k) => (
+              <div
+                key={k}
+                className={`flex h-5 w-5 items-center justify-center rounded border uppercase ${
+                  hud.activeKeys[k]
+                    ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4]'
+                    : 'border-slate-700 bg-slate-900/90 text-slate-500'
+                }`}
+              >
+                {k}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="h-9 w-px bg-slate-800" />
+
+        <div className="flex flex-col gap-1 min-w-[82px]">
+          <span
+            className={`rounded border px-2 py-0.5 text-center font-display text-[10px] font-bold uppercase tracking-wider ${stateBadgeColor}`}
+          >
+            {hud.movementState}
+          </span>
+          <span className="text-center font-mono-num text-[10px] text-slate-300">
+            {hud.moveSpeedMps.toFixed(1)} m/s
+          </span>
+        </div>
+      </div>
+
+      {/* Bottom-Right: Weapon, Nemesis Charge & Ammo */}
       <div className="pointer-events-none fixed bottom-5 right-5 z-20 flex flex-col items-end gap-2">
+        {activeWeapon.hasRampUp && (
+          <div className="w-56 rounded-md border border-lime-400/50 bg-[#0b0f18]/90 px-3 py-1.5">
+            <div className="flex justify-between text-[10px] font-bold tracking-wider text-lime-300">
+              <span>ENERGY CHARGE</span>
+              <span className="font-mono-num">
+                {Math.round(hud.nemesisCharge * 100)}%
+              </span>
+            </div>
+            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full bg-lime-400 transition-all duration-75"
+                style={{ width: `${hud.nemesisCharge * 100}%` }}
+              />
+            </div>
+          </div>
+        )}
+
         {hud.isReloading && (
-          <div className="w-52 rounded-md border border-amber-400/50 bg-[#0b0f18]/90 px-3 py-1.5">
+          <div className="w-56 rounded-md border border-amber-400/50 bg-[#0b0f18]/90 px-3 py-1.5">
             <div className="flex justify-between text-[10px] font-bold tracking-wider text-amber-300">
               <span>RELOADING</span>
               <span>{Math.round(hud.reloadProgress * 100)}%</span>
@@ -387,7 +503,7 @@ export const TrainingArena: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="tactical-clip-sm border border-slate-700/80 bg-[#0b0f18]/88 px-5 py-3 backdrop-blur-sm min-w-[230px]">
+        <div className="tactical-clip-sm border border-slate-700/80 bg-[#0b0f18]/88 px-5 py-3 backdrop-blur-sm min-w-[240px]">
           <div className="flex items-baseline justify-between gap-4">
             <div>
               <div
@@ -397,8 +513,10 @@ export const TrainingArena: React.FC<Props> = ({
                 {activeWeapon.name}
               </div>
               <div className="text-[10px] text-slate-400">
-                {activeWeapon.category} · {hud.isAds ? 'ADS' : 'HIP'}
-                {hud.isCrouching ? ' · CROUCH' : ''}
+                {activeWeapon.burstCount > 1
+                  ? `${activeWeapon.burstCount}点バースト`
+                  : activeWeapon.category}{' '}
+                · {hud.isAds ? 'ADS' : 'HIP'}
               </div>
             </div>
             <div className="font-mono-num text-right">
@@ -417,8 +535,8 @@ export const TrainingArena: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 text-[10px] font-mono-num text-slate-500 max-w-[260px]">
-            {weapons.slice(0, 6).map((w, i) => (
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 text-[10px] font-mono-num text-slate-500 max-w-[270px]">
+            {weapons.slice(0, 5).map((w, i) => (
               <span
                 key={w.id}
                 className={`rounded px-1.5 py-0.5 ${
@@ -430,12 +548,17 @@ export const TrainingArena: React.FC<Props> = ({
                 [{i + 1}] {w.name.split(' ')[0]}
               </span>
             ))}
+            {weapons.length > 5 && (
+              <span className="text-[9px] text-slate-500">
+                +[6-0/ホイール]
+              </span>
+            )}
           </div>
         </div>
 
         {modeId === 'firing_range' && (
           <div className="text-[10px] text-slate-400 bg-[#0b0f18]/75 px-2.5 py-1 rounded border border-slate-800">
-            左の壁で弾痕確認 · [G] 壁クリア · [1-{Math.min(9, weapons.length)}] 武器切替 · [ESC] メニュー
+            左の壁で弾痕確認 · [G] 壁クリア · [1-0/ホイール] 武器切替 · [ESC] メニュー
           </div>
         )}
       </div>
@@ -443,7 +566,7 @@ export const TrainingArena: React.FC<Props> = ({
       {/* Pause Overlay */}
       {!isLocked && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#070a10]/72 backdrop-blur-[3px] p-4">
-          <div className="w-full max-w-xl rounded-2xl border border-slate-700/80 bg-[#101622]/95 p-6 shadow-2xl">
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-700/80 bg-[#101622]/95 p-6 shadow-2xl">
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[#00f5d4]">
                 {mode.shortName} · {mode.engagementRange}
@@ -456,21 +579,32 @@ export const TrainingArena: React.FC<Props> = ({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleLockClick}
-              className="mt-5 flex w-full items-center justify-center gap-2.5 rounded-xl bg-rose-500 py-3.5 font-display text-base font-bold tracking-wider text-white hover:bg-rose-400 transition shadow-lg shadow-rose-500/25 cursor-pointer"
-            >
-              <MousePointerClick className="h-5 w-5" />
-              {hud.elapsedSec > 0.2
-                ? 'クリックしてトレーニングを再開'
-                : 'クリックして視点ロック＆スタート'}
-            </button>
+            <div className="mt-5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={handleLockClick}
+                className="sm:col-span-2 flex items-center justify-center gap-2.5 rounded-xl bg-rose-500 py-3.5 font-display text-base font-bold tracking-wider text-white hover:bg-rose-400 transition shadow-lg shadow-rose-500/25 cursor-pointer"
+              >
+                <MousePointerClick className="h-5 w-5" />
+                {hud.elapsedSec > 0.2
+                  ? 'クリックしてトレーニングを再開'
+                  : 'クリックして視点ロック＆スタート'}
+              </button>
+              <button
+                type="button"
+                onClick={handleFullscreenAndStart}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-[#00f5d4]/40 bg-[#00f5d4]/10 py-3.5 text-xs font-bold text-[#00f5d4] hover:bg-[#00f5d4]/20 transition cursor-pointer"
+                title="フルスクリーンでは Ctrl+W などのブラウザショートカット誤爆を防げます"
+              >
+                <Maximize2 className="h-4 w-4" />
+                フルスクリーン開始
+              </button>
+            </div>
 
             <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-lg border border-slate-800 bg-[#0b0f18] p-3">
                 <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  <span>武器切替 (1〜{Math.min(9, weapons.length)})</span>
+                  <span>武器切替 (1〜0 / ホイール)</span>
                   <button
                     type="button"
                     onClick={onOpenWeaponEditor}
@@ -480,8 +614,8 @@ export const TrainingArena: React.FC<Props> = ({
                     編集
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 max-h-24 overflow-y-auto">
-                  {weapons.map((w) => (
+                <div className="grid grid-cols-2 gap-1.5 max-h-28 overflow-y-auto pr-0.5">
+                  {weapons.map((w, idx) => (
                     <button
                       key={w.id}
                       type="button"
@@ -492,6 +626,9 @@ export const TrainingArena: React.FC<Props> = ({
                           : 'bg-slate-900 text-slate-400 hover:bg-slate-800'
                       }`}
                     >
+                      <span className="font-mono-num text-[10px] text-slate-500 mr-1">
+                        {idx < 9 ? idx + 1 : 0}
+                      </span>
                       {w.name}
                     </button>
                   ))}
@@ -527,11 +664,15 @@ export const TrainingArena: React.FC<Props> = ({
             </div>
 
             <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 rounded-lg bg-[#0b0f18] px-3 py-2.5 text-[11px] text-slate-400">
-              <span><strong className="text-slate-200">WASD</strong> レレレ移動</span>
-              <span><strong className="text-slate-200">左クリック</strong> 射撃</span>
-              <span><strong className="text-slate-200">右クリック</strong> ADS</span>
-              <span><strong className="text-slate-200">Ctrl / C</strong> しゃがみ</span>
-              <span><strong className="text-slate-200">Space</strong> ジャンプ</span>
+              <span><strong className="text-slate-200">WASD</strong> ストレイフ</span>
+              <span>
+                <strong className="text-amber-300">
+                  {formatCrouchKeyLabel(settings.crouchKey)}
+                </strong>{' '}
+                しゃがみ / スライディング
+              </span>
+              <span><strong className="text-slate-200">Space</strong> ジャンプ / エアストレイフ</span>
+              <span><strong className="text-slate-200">左/右クリック</strong> 射撃 / ADS</span>
               <span><strong className="text-slate-200">R</strong> リロード</span>
               <span><strong className="text-slate-200">ESC</strong> 一時停止</span>
             </div>
@@ -544,7 +685,7 @@ export const TrainingArena: React.FC<Props> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
                 >
                   <Sliders className="h-3.5 w-3.5" />
-                  感度設定
+                  感度・しゃがみ設定
                 </button>
                 <button
                   type="button"

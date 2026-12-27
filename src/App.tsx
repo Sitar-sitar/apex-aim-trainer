@@ -30,6 +30,7 @@ import {
 } from './data/modes';
 import {
   DEFAULT_WEAPON_LIST,
+  WEAPON_PATCH_VERSION,
   calcCmPer360,
   getWeaponOrFallback,
   mergeWeaponsWithOverrides,
@@ -526,10 +527,10 @@ export default function App() {
               <div className="lg:col-span-5 flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#101622] p-5 shadow-xl">
                 <div className="space-y-5">
                   <div>
-                    <div className="flex items-center justify-between mb-2.5">
+                    <div className="flex items-center justify-between mb-1.5">
                       <span className="font-display text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
                         <Flame className="h-4 w-4 text-rose-400" />
-                        ロードアウト（武器選択）
+                        ロードアウト（全{weapons.length}武器）
                       </span>
                       <button
                         type="button"
@@ -540,8 +541,14 @@ export default function App() {
                         武器編集・追加
                       </button>
                     </div>
+                    <div className="mb-2.5 flex items-center justify-between text-[10px] text-slate-400">
+                      <span className="rounded bg-slate-900 border border-slate-800 px-2 py-0.5 font-mono-num text-cyan-300">
+                        {WEAPON_PATCH_VERSION}
+                      </span>
+                      <span>1〜0 / ホイール切替</span>
+                    </div>
 
-                    <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-0.5">
+                    <div className="grid grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-0.5">
                       {weapons.map((w) => {
                         const active = currentWeapon.id === w.id;
                         return (
@@ -566,7 +573,7 @@ export default function App() {
                                 {w.magSize}発
                               </span>
                             </div>
-                            <div className="mt-0.5 flex items-center justify-between text-[11px] text-slate-400">
+                            <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-400">
                               <span className="truncate">{w.inspiredBy}</span>
                               {w.isCustom && (
                                 <span className="ml-1 rounded bg-[#00f5d4]/15 px-1 text-[9px] font-bold text-[#00f5d4]">

@@ -251,7 +251,7 @@ export const SettingsModal: React.FC<Props> = ({
               </div>
 
               <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-[#0b0f18] px-3.5 py-2.5 text-xs">
-                <span className="text-slate-300">しゃがみ (Ctrl / C)</span>
+                <span className="text-slate-300">しゃがみ方式</span>
                 <div className="flex rounded-md bg-slate-900 p-0.5">
                   {(['hold', 'toggle'] as const).map((m) => (
                     <button
@@ -268,6 +268,39 @@ export const SettingsModal: React.FC<Props> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0b0f18] px-3.5 py-2.5 text-xs">
+              <div>
+                <div className="text-slate-200 font-medium">
+                  しゃがみキー（スライディング兼用）
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  非フルスクリーンでは <code className="text-amber-300">Ctrl+W</code> でタブが閉じるため <strong className="text-slate-200">C</strong> または <strong className="text-slate-200">Shift</strong>（またはフルスクリーン開始）を推奨
+                </div>
+              </div>
+              <div className="flex rounded-md bg-slate-900 p-0.5">
+                {(
+                  [
+                    { id: 'KeyC', label: 'C キー' },
+                    { id: 'ShiftLeft', label: 'Left Shift' },
+                    { id: 'ControlLeft', label: 'Left Ctrl' },
+                  ] as const
+                ).map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => update('crouchKey', k.id)}
+                    className={`rounded px-2.5 py-1 text-xs transition ${
+                      settings.crouchKey === k.id
+                        ? 'bg-amber-500 text-slate-950 font-bold'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {k.label}
+                  </button>
+                ))}
               </div>
             </div>
           </section>

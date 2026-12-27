@@ -229,6 +229,10 @@ export function sanitizeSettings(raw: Partial<UserSettings>): UserSettings {
     fov: Math.round(clamp(merged.fov, 70, 110)),
     adsMode: merged.adsMode === 'toggle' ? 'toggle' : 'hold',
     crouchMode: merged.crouchMode === 'toggle' ? 'toggle' : 'hold',
+    crouchKey:
+      merged.crouchKey === 'ControlLeft' || merged.crouchKey === 'ShiftLeft'
+        ? merged.crouchKey
+        : 'KeyC',
     recoilEnabled: Boolean(merged.recoilEnabled),
     recoilSmoothingEnabled: Boolean(merged.recoilSmoothingEnabled),
     soundVolume: Number(clamp(merged.soundVolume, 0, 1).toFixed(2)),

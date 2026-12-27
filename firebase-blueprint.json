@@ -121,7 +121,7 @@
     },
     "UserSettings": {
       "title": "User Settings",
-      "description": "Saved Apex Legends MnK sensitivity, FOV, crosshair, and gameplay preferences",
+      "description": "Saved Apex Legends MnK sensitivity, FOV, crosshair, crouch, and gameplay preferences",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -154,6 +154,11 @@
           "type": "string",
           "description": "Crouch activation behavior",
           "pattern": "^(hold|toggle)$"
+        },
+        "crouchKey": {
+          "type": "string",
+          "description": "Primary crouch keybinding",
+          "pattern": "^(KeyC|ControlLeft|ShiftLeft)$"
         },
         "recoilEnabled": {
           "type": "boolean",
@@ -219,6 +224,7 @@
         "fov",
         "adsMode",
         "crouchMode",
+        "crouchKey",
         "recoilEnabled",
         "recoilSmoothingEnabled",
         "soundVolume",
@@ -275,6 +281,11 @@
           "description": "3D viewmodel and audio profile archetype",
           "pattern": "^(smg|ar|pistol|shotgun)$"
         },
+        "spreadPattern": {
+          "type": "string",
+          "description": "Pellet spread pattern shape",
+          "pattern": "^(cone|star|horizontal)$"
+        },
         "rpm": {
           "type": "number",
           "description": "Rounds per minute (30-1800)"
@@ -299,6 +310,18 @@
           "type": "number",
           "description": "Number of projectiles per shot (1-16)"
         },
+        "burstCount": {
+          "type": "number",
+          "description": "Rounds per burst (1-6)"
+        },
+        "burstDelaySec": {
+          "type": "number",
+          "description": "Pause between bursts in seconds (0-1.5)"
+        },
+        "hasRampUp": {
+          "type": "boolean",
+          "description": "Whether burst delay ramps down with energy charge (Nemesis)"
+        },
         "adsZoom": {
           "type": "number",
           "description": "ADS FOV zoom multiplier (1.0-4.0)"
@@ -317,7 +340,7 @@
         },
         "isAuto": {
           "type": "boolean",
-          "description": "Full-auto fire mode"
+          "description": "Full-auto or auto-trigger burst fire mode"
         },
         "hasChoke": {
           "type": "boolean",
@@ -359,12 +382,16 @@
         "inspiredBy",
         "description",
         "archetype",
+        "spreadPattern",
         "rpm",
         "magSize",
         "reloadSec",
         "bodyDamage",
         "headDamage",
         "pellets",
+        "burstCount",
+        "burstDelaySec",
+        "hasRampUp",
         "adsZoom",
         "adsStrafeMult",
         "hipSpreadDeg",
