@@ -1,0 +1,597 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Eraser,
+  Flag,
+  Home,
+  MousePointerClick,
+  RotateCcw,
+  Shield,
+  Sliders,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import { ARMOR_LIST, ARMOR_TIERS, MODES } from '../data/modes';
+import { getWeaponOrFallback } from '../data/weapons';
+import { AimEngine } from '../engine/aimEngine';
+import type {
+  ArmorTier,
+  LiveHudState,
+  ModeId,
+  SessionResult,
+  UserSettings,
+  WeaponDefinition,
+  WeaponId,
+} from '../types/game';
+import { CrosshairOverlay } from './CrosshairOverlay';
+import { RecoilPatternPreview } from './RecoilPatternPreview';
+
+interface Props {
+  modeId: ModeId;
+  weapons: WeaponDefinition[];
+  initialWeaponId: WeaponId;
+  armorTier: ArmorTier;
+  settings: UserSettings;
+  onChangeArmor: (tier: ArmorTier) => void;
+  onChangeWeapon: (weaponId: WeaponId) => void;
+  onOpenSettings: () => void;
+  onOpenWeaponEditor: () => void;
+  onSessionComplete: (result: SessionResult) => void;
+  onExitToLobby: () => void;
+}
+
+const INITIAL_HUD: LiveHudState = {
+  timeRemaining: 60,
+  elapsedSec: 0,
+  score: 0,
+  ammo: 27,
+  magSize: 27,
+  isReloading: false,
+  reloadProgress: 0,
+  isAds: false,
+  isCrouching: false,
+  weaponId: 'r99_smg',
+  accuracy: 0,
+  headshotRate: 0,
+  kills: 0,
+  oneClips: 0,
+  dps: 0,
+  fps: 60,
+  smoothingFactor: 0,
+  yawSpeedDegPerSec: 0,
+  recoilShotIndex: 0,
+  chokeProgress: 0,
+  dynamicSpreadPx: 0,
+  isPointerLocked: false,
+  bannerMessage: null,
+  bannerTone: 'info',
+  hitMarker: null,
+  damagePopups: [],
+};
+
+export const TrainingArena: React.FC<Props> = ({
+  modeId,
+  weapons,
+  initialWeaponId,
+  armorTier,
+  settings,
+  onChangeArmor,
+  onChangeWeapon,
+  onOpenSettings,
+  onOpenWeaponEditor,
+  onSessionComplete,
+  onExitToLobby,
+}) => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<AimEngine | null>(null);
+  const initialWeapon = getWeaponOrFallback(weapons, initialWeaponId);
+
+  const [hud, setHud] = useState<LiveHudState>({
+    ...INITIAL_HUD,
+    weaponId: initialWeapon.id,
+    ammo: initialWeapon.magSize,
+    magSize: initialWeapon.magSize,
+    timeRemaining: MODES[modeId].durationSec,
+  });
+  const [isLocked, setIsLocked] = useState(false);
+
+  const mode = MODES[modeId];
+  const activeWeapon = getWeaponOrFallback(weapons, hud.weaponId);
+  const armorCfg = ARMOR_TIERS[armorTier];
+
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el) return;
+
+    const engine = new AimEngine(
+      el,
+      modeId,
+      weapons,
+      initialWeaponId,
+      armorTier,
+      settings,
+      {
+        onHudUpdate: (state) => setHud(state),
+        onSessionComplete: (result) => onSessionComplete(result),
+        onPointerLockChange: (locked) => setIsLocked(locked),
+        onWeaponChange: (wid) => onChangeWeapon(wid),
+      }
+    );
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modeId]);
+
+  useEffect(() => {
+    engineRef.current?.updateSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    engineRef.current?.setWeapons(weapons);
+  }, [weapons]);
+
+  useEffect(() => {
+    engineRef.current?.setArmorTier(armorTier);
+  }, [armorTier]);
+
+  const handleLockClick = () => {
+    engineRef.current?.requestLock();
+  };
+
+  const handleReset = () => {
+    engineRef.current?.resetSession();
+    engineRef.current?.requestLock();
+  };
+
+  const handleWeaponSelect = (wid: WeaponId) => {
+    engineRef.current?.setWeapon(wid);
+    onChangeWeapon(wid);
+  };
+
+  const smoothingPct = Math.round(hud.smoothingFactor * 100);
+  const isSmoothingLit =
+    settings.recoilEnabled &&
+    settings.recoilSmoothingEnabled &&
+    hud.smoothingFactor >= 0.35;
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-[#0b0f17] select-none">
+      <div ref={mountRef} className="h-full w-full" />
+
+      {isLocked && (
+        <CrosshairOverlay
+          settings={settings}
+          dynamicSpreadPx={hud.dynamicSpreadPx}
+          hitMarker={hud.hitMarker}
+          isShotgun={activeWeapon.hasChoke}
+          chokeProgress={hud.chokeProgress}
+          isAds={hud.isAds}
+        />
+      )}
+
+      {isLocked && settings.showDamageNumbers && (
+        <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden">
+          {hud.damagePopups.map((p) => (
+            <div
+              key={`${p.id}-${p.value}`}
+              className="animate-dmg-float absolute font-mono-num font-extrabold drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+              style={{
+                left: `${p.x}%`,
+                top: `${p.y}%`,
+                color: p.color,
+                fontSize: p.isHeadshot ? '22px' : '17px',
+              }}
+            >
+              {p.value}
+              {p.shieldCrack && (
+                <span className="ml-1 text-[11px] font-bold uppercase text-rose-400">
+                  CRACK
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Top HUD */}
+      <div className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between px-5 pt-4">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2 rounded-md border border-slate-700/70 bg-[#0b0f18]/80 px-3 py-1.5 backdrop-blur-sm">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: mode.accent }}
+            />
+            <span className="font-display text-xs font-bold tracking-wider text-white">
+              {mode.shortName}
+            </span>
+            <span className="text-slate-600">|</span>
+            <span
+              className="text-[11px] font-semibold"
+              style={{ color: armorCfg.colorHex }}
+            >
+              {armorCfg.label}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 px-1 font-mono-num text-[11px] text-slate-400">
+            <span>{hud.fps} FPS</span>
+            <span>·</span>
+            <span>SENS {settings.apexSens}</span>
+            <span>·</span>
+            <span>FOV {settings.fov}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-5 rounded-lg border border-slate-700/70 bg-[#0b0f18]/85 px-6 py-2 backdrop-blur-sm">
+          <div className="text-center">
+            <div className="text-[10px] uppercase tracking-widest text-slate-400">
+              {mode.durationSec > 0 ? 'TIME' : 'ELAPSED'}
+            </div>
+            <div
+              className={`font-mono-num text-2xl font-bold ${
+                mode.durationSec > 0 && hud.timeRemaining <= 10
+                  ? 'text-rose-400'
+                  : 'text-white'
+              }`}
+            >
+              {mode.durationSec > 0
+                ? hud.timeRemaining.toFixed(1)
+                : `${Math.floor(hud.elapsedSec)}s`}
+            </div>
+          </div>
+
+          <div className="h-8 w-px bg-slate-800" />
+
+          <div className="text-center">
+            <div className="text-[10px] uppercase tracking-widest text-slate-400">
+              SCORE
+            </div>
+            <div className="font-mono-num text-2xl font-bold text-rose-400">
+              {hud.score.toLocaleString()}
+            </div>
+          </div>
+
+          <div className="h-8 w-px bg-slate-800" />
+
+          <div className="text-center">
+            <div className="text-[10px] uppercase tracking-widest text-slate-400">
+              ACC
+            </div>
+            <div className="font-mono-num text-2xl font-bold text-[#00f5d4]">
+              {hud.accuracy.toFixed(0)}%
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 rounded-md border border-slate-700/70 bg-[#0b0f18]/80 px-4 py-1.5 backdrop-blur-sm text-right">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              KILLS
+            </div>
+            <div className="font-mono-num text-lg font-bold text-white">
+              {hud.kills}
+              {hud.oneClips > 0 && (
+                <span className="ml-1 text-[11px] font-semibold text-emerald-400">
+                  ({hud.oneClips} 1-CLIP)
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="h-7 w-px bg-slate-800" />
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              DPS
+            </div>
+            <div className="font-mono-num text-lg font-bold text-amber-300">
+              {hud.dps.toFixed(0)}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {isLocked && hud.bannerMessage && (
+        <div className="pointer-events-none fixed top-24 left-1/2 z-20 -translate-x-1/2">
+          <div
+            className={`rounded-md border px-4 py-1 font-display text-xs font-bold tracking-widest uppercase shadow-lg ${
+              hud.bannerTone === 'oneclip'
+                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                : hud.bannerTone === 'crack'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                  : hud.bannerTone === 'kill'
+                    ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                    : 'border-slate-600 bg-slate-900/80 text-slate-200'
+            }`}
+          >
+            {hud.bannerMessage}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-Left: Recoil Smoothing Telemetry */}
+      {settings.showRecoilGraph && (
+        <div className="pointer-events-none fixed bottom-5 left-5 z-20 flex items-end gap-3">
+          <div className="rounded-lg border border-slate-700/75 bg-[#0b0f18]/85 p-3 backdrop-blur-sm w-56">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="flex items-center gap-1 font-display font-semibold tracking-wider text-slate-200">
+                <Zap
+                  className={`h-3.5 w-3.5 ${
+                    isSmoothingLit ? 'text-[#00f5d4]' : 'text-slate-500'
+                  }`}
+                />
+                RECOIL SMOOTHING
+              </span>
+              <span
+                className={`font-mono-num font-bold ${
+                  isSmoothingLit ? 'text-[#00f5d4]' : 'text-slate-400'
+                }`}
+              >
+                {settings.recoilEnabled && settings.recoilSmoothingEnabled
+                  ? `${smoothingPct}%`
+                  : 'OFF'}
+              </span>
+            </div>
+
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full transition-all duration-75"
+                style={{
+                  width: `${
+                    settings.recoilEnabled && settings.recoilSmoothingEnabled
+                      ? smoothingPct
+                      : 0
+                  }%`,
+                  backgroundColor: isSmoothingLit ? '#00f5d4' : '#38bdf8',
+                }}
+              />
+            </div>
+
+            <div className="mt-1.5 flex items-center justify-between font-mono-num text-[10px] text-slate-400">
+              <span>YAW {hud.yawSpeedDegPerSec.toFixed(1)}°/s</span>
+              <span>
+                {isSmoothingLit
+                  ? 'BEAM ACTIVE'
+                  : `閾値 ${activeWeapon.smoothingMinDegPerSec}°/s`}
+              </span>
+            </div>
+          </div>
+
+          <div className="hidden md:block rounded-lg border border-slate-700/75 bg-[#0b0f18]/85 p-2 backdrop-blur-sm">
+            <RecoilPatternPreview
+              weapon={activeWeapon}
+              recoilSmoothingEnabled={
+                settings.recoilEnabled && settings.recoilSmoothingEnabled
+              }
+              activeShotIndex={hud.recoilShotIndex - 1}
+              compact
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-Right: Weapon & Ammo */}
+      <div className="pointer-events-none fixed bottom-5 right-5 z-20 flex flex-col items-end gap-2">
+        {hud.isReloading && (
+          <div className="w-52 rounded-md border border-amber-400/50 bg-[#0b0f18]/90 px-3 py-1.5">
+            <div className="flex justify-between text-[10px] font-bold tracking-wider text-amber-300">
+              <span>RELOADING</span>
+              <span>{Math.round(hud.reloadProgress * 100)}%</span>
+            </div>
+            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full bg-amber-400"
+                style={{ width: `${hud.reloadProgress * 100}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="tactical-clip-sm border border-slate-700/80 bg-[#0b0f18]/88 px-5 py-3 backdrop-blur-sm min-w-[230px]">
+          <div className="flex items-baseline justify-between gap-4">
+            <div>
+              <div
+                className="font-display text-sm font-bold tracking-wider"
+                style={{ color: activeWeapon.accentColor }}
+              >
+                {activeWeapon.name}
+              </div>
+              <div className="text-[10px] text-slate-400">
+                {activeWeapon.category} · {hud.isAds ? 'ADS' : 'HIP'}
+                {hud.isCrouching ? ' · CROUCH' : ''}
+              </div>
+            </div>
+            <div className="font-mono-num text-right">
+              <span
+                className={`text-3xl font-bold ${
+                  hud.ammo <= Math.ceil(hud.magSize * 0.25)
+                    ? 'text-rose-400'
+                    : 'text-white'
+                }`}
+              >
+                {hud.ammo}
+              </span>
+              <span className="ml-1 text-sm text-slate-500">
+                / {hud.magSize}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 text-[10px] font-mono-num text-slate-500 max-w-[260px]">
+            {weapons.slice(0, 6).map((w, i) => (
+              <span
+                key={w.id}
+                className={`rounded px-1.5 py-0.5 ${
+                  w.id === activeWeapon.id
+                    ? 'bg-slate-700/90 text-white font-semibold'
+                    : 'text-slate-500'
+                }`}
+              >
+                [{i + 1}] {w.name.split(' ')[0]}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {modeId === 'firing_range' && (
+          <div className="text-[10px] text-slate-400 bg-[#0b0f18]/75 px-2.5 py-1 rounded border border-slate-800">
+            左の壁で弾痕確認 · [G] 壁クリア · [1-{Math.min(9, weapons.length)}] 武器切替 · [ESC] メニュー
+          </div>
+        )}
+      </div>
+
+      {/* Pause Overlay */}
+      {!isLocked && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#070a10]/72 backdrop-blur-[3px] p-4">
+          <div className="w-full max-w-xl rounded-2xl border border-slate-700/80 bg-[#101622]/95 p-6 shadow-2xl">
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-widest text-[#00f5d4]">
+                {mode.shortName} · {mode.engagementRange}
+              </div>
+              <h2 className="mt-0.5 font-display text-2xl font-bold text-white">
+                {mode.name}
+              </h2>
+              <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+                {mode.description}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleLockClick}
+              className="mt-5 flex w-full items-center justify-center gap-2.5 rounded-xl bg-rose-500 py-3.5 font-display text-base font-bold tracking-wider text-white hover:bg-rose-400 transition shadow-lg shadow-rose-500/25 cursor-pointer"
+            >
+              <MousePointerClick className="h-5 w-5" />
+              {hud.elapsedSec > 0.2
+                ? 'クリックしてトレーニングを再開'
+                : 'クリックして視点ロック＆スタート'}
+            </button>
+
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border border-slate-800 bg-[#0b0f18] p-3">
+                <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <span>武器切替 (1〜{Math.min(9, weapons.length)})</span>
+                  <button
+                    type="button"
+                    onClick={onOpenWeaponEditor}
+                    className="inline-flex items-center gap-1 text-[10px] text-[#00f5d4] hover:underline cursor-pointer"
+                  >
+                    <Wrench className="h-3 w-3" />
+                    編集
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 max-h-24 overflow-y-auto">
+                  {weapons.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => handleWeaponSelect(w.id)}
+                      className={`rounded px-2 py-1.5 text-left text-xs font-medium truncate transition ${
+                        activeWeapon.id === w.id
+                          ? 'bg-slate-700 text-white border border-slate-500'
+                          : 'bg-slate-900 text-slate-400 hover:bg-slate-800'
+                      }`}
+                    >
+                      {w.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-[#0b0f18] p-3">
+                <div className="mb-2 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <Shield className="h-3.5 w-3.5" />
+                  ダミーアーマー
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ARMOR_LIST.map((a) => (
+                    <button
+                      key={a.tier}
+                      type="button"
+                      onClick={() => onChangeArmor(a.tier)}
+                      className={`flex items-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition border ${
+                        armorTier === a.tier
+                          ? 'bg-slate-800 text-white border-slate-500'
+                          : 'bg-slate-900 text-slate-400 border-transparent hover:bg-slate-800'
+                      }`}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: a.colorHex }}
+                      />
+                      <span className="truncate">{a.totalHp} HP</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 rounded-lg bg-[#0b0f18] px-3 py-2.5 text-[11px] text-slate-400">
+              <span><strong className="text-slate-200">WASD</strong> レレレ移動</span>
+              <span><strong className="text-slate-200">左クリック</strong> 射撃</span>
+              <span><strong className="text-slate-200">右クリック</strong> ADS</span>
+              <span><strong className="text-slate-200">Ctrl / C</strong> しゃがみ</span>
+              <span><strong className="text-slate-200">Space</strong> ジャンプ</span>
+              <span><strong className="text-slate-200">R</strong> リロード</span>
+              <span><strong className="text-slate-200">ESC</strong> 一時停止</span>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
+                >
+                  <Sliders className="h-3.5 w-3.5" />
+                  感度設定
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  リスタート
+                </button>
+                {modeId === 'firing_range' && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.clearRecoilWall()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    弾痕クリア
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {modeId === 'firing_range' && hud.elapsedSec >= 3 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      engineRef.current?.finishFiringRangeAndReport()
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#00f5d4]/40 bg-[#00f5d4]/15 px-3 py-2 text-xs font-semibold text-[#00f5d4] hover:bg-[#00f5d4]/25 transition"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    結果を見る
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onExitToLobby}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
+                >
+                  <Home className="h-3.5 w-3.5" />
+                  ロビーへ戻る
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

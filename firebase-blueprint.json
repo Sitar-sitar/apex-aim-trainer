@@ -1,0 +1,397 @@
+{
+  "entities": {
+    "TrainingSession": {
+      "title": "Training Session",
+      "description": "Recorded aim training session performance metrics for a signed-in player",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the session owner",
+          "maxLength": 128
+        },
+        "modeId": {
+          "type": "string",
+          "description": "Training scenario identifier",
+          "pattern": "^(close_strafe|mid_tracking|flick_switch|aerial_arc|firing_range)$"
+        },
+        "weaponId": {
+          "type": "string",
+          "description": "Weapon slug identifier (built-in or custom weapon)",
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_-]{2,40}$"
+        },
+        "armorTier": {
+          "type": "string",
+          "description": "Target Evo Shield tier",
+          "pattern": "^(white|blue|purple|red)$"
+        },
+        "recoilEnabled": {
+          "type": "boolean",
+          "description": "Whether weapon recoil patterns were enabled"
+        },
+        "recoilSmoothingEnabled": {
+          "type": "boolean",
+          "description": "Whether Apex recoil smoothing was enabled"
+        },
+        "score": {
+          "type": "number",
+          "description": "Composite training score"
+        },
+        "accuracy": {
+          "type": "number",
+          "description": "Hit accuracy percentage (0-100)"
+        },
+        "headshotRate": {
+          "type": "number",
+          "description": "Headshot percentage among hits (0-100)"
+        },
+        "dps": {
+          "type": "number",
+          "description": "Average damage per second"
+        },
+        "avgTtkMs": {
+          "type": "number",
+          "description": "Average time to kill in milliseconds"
+        },
+        "kills": {
+          "type": "number",
+          "description": "Total target eliminations"
+        },
+        "oneClips": {
+          "type": "number",
+          "description": "Targets eliminated in a single magazine"
+        },
+        "oneClipRate": {
+          "type": "number",
+          "description": "Percentage of kills completed in one clip (0-100)"
+        },
+        "shotsFired": {
+          "type": "number",
+          "description": "Total shots or pellets fired"
+        },
+        "shotsHit": {
+          "type": "number",
+          "description": "Total shots or pellets landed"
+        },
+        "headshots": {
+          "type": "number",
+          "description": "Total headshots landed"
+        },
+        "totalDamage": {
+          "type": "number",
+          "description": "Total damage dealt during the session"
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Session duration in seconds"
+        },
+        "smoothingActivePct": {
+          "type": "number",
+          "description": "Percentage of shots where recoil smoothing was active (0-100)"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Server timestamp of session completion"
+        }
+      },
+      "required": [
+        "ownerId",
+        "modeId",
+        "weaponId",
+        "armorTier",
+        "recoilEnabled",
+        "recoilSmoothingEnabled",
+        "score",
+        "accuracy",
+        "headshotRate",
+        "dps",
+        "avgTtkMs",
+        "kills",
+        "oneClips",
+        "oneClipRate",
+        "shotsFired",
+        "shotsHit",
+        "headshots",
+        "totalDamage",
+        "durationSec",
+        "smoothingActivePct",
+        "createdAt"
+      ]
+    },
+    "UserSettings": {
+      "title": "User Settings",
+      "description": "Saved Apex Legends MnK sensitivity, FOV, crosshair, and gameplay preferences",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the settings owner",
+          "maxLength": 128
+        },
+        "apexSens": {
+          "type": "number",
+          "description": "Apex Legends in-game sensitivity (m_yaw = 0.022)"
+        },
+        "adsMultiplier": {
+          "type": "number",
+          "description": "ADS sensitivity multiplier"
+        },
+        "mouseDpi": {
+          "type": "number",
+          "description": "Mouse DPI used for cm/360 calculation"
+        },
+        "fov": {
+          "type": "number",
+          "description": "Apex 4:3 horizontal FOV (70-110)"
+        },
+        "adsMode": {
+          "type": "string",
+          "description": "ADS activation behavior",
+          "pattern": "^(hold|toggle)$"
+        },
+        "crouchMode": {
+          "type": "string",
+          "description": "Crouch activation behavior",
+          "pattern": "^(hold|toggle)$"
+        },
+        "recoilEnabled": {
+          "type": "boolean",
+          "description": "Enable weapon recoil patterns"
+        },
+        "recoilSmoothingEnabled": {
+          "type": "boolean",
+          "description": "Enable Apex horizontal tracking recoil smoothing"
+        },
+        "soundVolume": {
+          "type": "number",
+          "description": "Master synthesized SFX volume (0-1)"
+        },
+        "showDamageNumbers": {
+          "type": "boolean",
+          "description": "Show damage numbers on hit"
+        },
+        "damageNumberMode": {
+          "type": "string",
+          "description": "Damage number style",
+          "pattern": "^(stacking|floating)$"
+        },
+        "showRecoilGraph": {
+          "type": "boolean",
+          "description": "Show live recoil smoothing meter in HUD"
+        },
+        "crosshairColor": {
+          "type": "string",
+          "description": "Crosshair hex color",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "crosshairSize": {
+          "type": "number",
+          "description": "Crosshair line length in pixels"
+        },
+        "crosshairThickness": {
+          "type": "number",
+          "description": "Crosshair line thickness in pixels"
+        },
+        "crosshairGap": {
+          "type": "number",
+          "description": "Crosshair center gap in pixels"
+        },
+        "crosshairDot": {
+          "type": "boolean",
+          "description": "Show center dot in crosshair"
+        },
+        "crosshairDynamic": {
+          "type": "boolean",
+          "description": "Expand crosshair dynamically during hipfire and movement"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last settings update"
+        }
+      },
+      "required": [
+        "ownerId",
+        "apexSens",
+        "adsMultiplier",
+        "mouseDpi",
+        "fov",
+        "adsMode",
+        "crouchMode",
+        "recoilEnabled",
+        "recoilSmoothingEnabled",
+        "soundVolume",
+        "showDamageNumbers",
+        "damageNumberMode",
+        "showRecoilGraph",
+        "crosshairColor",
+        "crosshairSize",
+        "crosshairThickness",
+        "crosshairGap",
+        "crosshairDot",
+        "crosshairDynamic",
+        "updatedAt"
+      ]
+    },
+    "UserWeapon": {
+      "title": "User Weapon",
+      "description": "Custom or balance-updated weapon definition saved by a player",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the weapon owner",
+          "maxLength": 128
+        },
+        "id": {
+          "type": "string",
+          "description": "Weapon slug identifier",
+          "maxLength": 40,
+          "pattern": "^[a-z0-9_-]{2,40}$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Weapon display name",
+          "maxLength": 40
+        },
+        "category": {
+          "type": "string",
+          "description": "Weapon category label",
+          "maxLength": 30
+        },
+        "inspiredBy": {
+          "type": "string",
+          "description": "Reference weapon label",
+          "maxLength": 40
+        },
+        "description": {
+          "type": "string",
+          "description": "Short weapon description",
+          "maxLength": 240
+        },
+        "archetype": {
+          "type": "string",
+          "description": "3D viewmodel and audio profile archetype",
+          "pattern": "^(smg|ar|pistol|shotgun)$"
+        },
+        "rpm": {
+          "type": "number",
+          "description": "Rounds per minute (30-1800)"
+        },
+        "magSize": {
+          "type": "number",
+          "description": "Magazine capacity (1-60)"
+        },
+        "reloadSec": {
+          "type": "number",
+          "description": "Reload duration in seconds (0.3-6.0)"
+        },
+        "bodyDamage": {
+          "type": "number",
+          "description": "Body hit damage per pellet (1-200)"
+        },
+        "headDamage": {
+          "type": "number",
+          "description": "Head hit damage per pellet (1-400)"
+        },
+        "pellets": {
+          "type": "number",
+          "description": "Number of projectiles per shot (1-16)"
+        },
+        "adsZoom": {
+          "type": "number",
+          "description": "ADS FOV zoom multiplier (1.0-4.0)"
+        },
+        "adsStrafeMult": {
+          "type": "number",
+          "description": "Movement speed multiplier while ADSing (0.25-1.2)"
+        },
+        "hipSpreadDeg": {
+          "type": "number",
+          "description": "Hipfire spread in degrees (0-12)"
+        },
+        "adsSpreadDeg": {
+          "type": "number",
+          "description": "ADS spread in degrees (0-12)"
+        },
+        "isAuto": {
+          "type": "boolean",
+          "description": "Full-auto fire mode"
+        },
+        "hasChoke": {
+          "type": "boolean",
+          "description": "Precision ADS choke tightening"
+        },
+        "recoilPattern": {
+          "type": "string",
+          "description": "Semicolon-delimited list of 1-60 dx,dy recoil steps (-5..5)",
+          "maxLength": 960
+        },
+        "smoothingMinDegPerSec": {
+          "type": "number",
+          "description": "Yaw angular speed threshold to start recoil smoothing"
+        },
+        "smoothingFullDegPerSec": {
+          "type": "number",
+          "description": "Yaw angular speed for maximum recoil smoothing"
+        },
+        "smoothingMaxReduction": {
+          "type": "number",
+          "description": "Max recoil reduction fraction (0-0.98)"
+        },
+        "accentColor": {
+          "type": "string",
+          "description": "Weapon accent hex color",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last weapon update"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "name",
+        "category",
+        "inspiredBy",
+        "description",
+        "archetype",
+        "rpm",
+        "magSize",
+        "reloadSec",
+        "bodyDamage",
+        "headDamage",
+        "pellets",
+        "adsZoom",
+        "adsStrafeMult",
+        "hipSpreadDeg",
+        "adsSpreadDeg",
+        "isAuto",
+        "hasChoke",
+        "recoilPattern",
+        "smoothingMinDegPerSec",
+        "smoothingFullDegPerSec",
+        "smoothingMaxReduction",
+        "accentColor",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/training_sessions/{sessionId}": {
+      "schema": "TrainingSession",
+      "description": "Per-user aim training session results"
+    },
+    "/user_settings/{userId}": {
+      "schema": "UserSettings",
+      "description": "Per-user Apex MnK settings and crosshair profile"
+    },
+    "/user_weapons/{weaponDocId}": {
+      "schema": "UserWeapon",
+      "description": "Per-user custom or balance-updated weapon definitions"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "solar-iridium-bc43l",
+    "production": "solar-iridium-bc43l"
+  }
+}

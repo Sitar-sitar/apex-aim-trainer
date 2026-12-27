@@ -1,0 +1,250 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. Collection training_sessions/{sessionId}
+//    Fields: ownerId (string, immutable, <=128), modeId (enum string), weaponId (slug string, 2..40),
+//            armorTier (enum string), recoilEnabled (bool), recoilSmoothingEnabled (bool),
+//            score (number 0..1000000), accuracy (number 0..100), headshotRate (number 0..100),
+//            dps (number 0..10000), avgTtkMs (number 0..60000), kills (number 0..1000),
+//            oneClips (number 0..1000, <=kills), oneClipRate (number 0..100),
+//            shotsFired (number 0..100000), shotsHit (number 0..100000, <=shotsFired),
+//            headshots (number 0..100000, <=shotsHit), totalDamage (number 0..1000000),
+//            durationSec (number 1..3600), smoothingActivePct (number 0..100), createdAt (timestamp == request.time)
+// 2. Collection user_settings/{userId} (doc ID == Firebase Auth UID)
+//    Fields: ownerId (string == userId, immutable), apexSens (0.1..20), adsMultiplier (0.2..3.0),
+//            mouseDpi (100..25600), fov (70..110), adsMode (hold|toggle), crouchMode (hold|toggle),
+//            recoilEnabled (bool), recoilSmoothingEnabled (bool), soundVolume (0..1),
+//            showDamageNumbers (bool), damageNumberMode (stacking|floating), showRecoilGraph (bool),
+//            crosshairColor (#RRGGBB), crosshairSize (2..24), crosshairThickness (1..6),
+//            crosshairGap (0..20), crosshairDot (bool), crosshairDynamic (bool), updatedAt (timestamp == request.time)
+// 3. Collection user_weapons/{weaponDocId} (doc ID == "{uid}_{weaponId}")
+//    Fields: ownerId (string, immutable), id (slug string 2..40, immutable), name (1..40),
+//            category (1..30), inspiredBy (1..40), description (1..240), archetype (smg|ar|pistol|shotgun),
+//            rpm (30..1800), magSize (1..60), reloadSec (0.3..6.0), bodyDamage (1..200),
+//            headDamage (1..400), pellets (1..16), adsZoom (1.0..4.0), adsStrafeMult (0.25..1.2),
+//            hipSpreadDeg (0..12), adsSpreadDeg (0..12), isAuto (bool), hasChoke (bool),
+//            recoilPattern (string 3..960, semicolon-delimited 1..60 dx,dy pairs in [-5, 5]),
+//            smoothingMinDegPerSec (0.5..25), smoothingFullDegPerSec (>=min..40),
+//            smoothingMaxReduction (0..0.98), accentColor (#RRGGBB), updatedAt (timestamp == request.time)
+//
+// Access Matrix:
+// - training_sessions/{sessionId}:
+//     get, list: owner only (resource.data.ownerId == request.auth.uid)
+//     create: authenticated owner (request.resource.data.ownerId == request.auth.uid) + schema validation
+//     update: denied (recorded training results are immutable)
+//     delete: owner only (resource != null && resource.data.ownerId == request.auth.uid)
+// - user_settings/{userId}:
+//     get, list: owner only (request.auth.uid == userId)
+//     create: owner only (request.resource.data.ownerId == userId) + schema validation
+//     update: owner only + immutable ownerId + schema validation
+//     delete: owner only (request.auth.uid == userId)
+// - user_weapons/{weaponDocId}:
+//     get, list: owner only (resource.data.ownerId == request.auth.uid)
+//     create: owner only (ownerId == request.auth.uid && docId == uid + '_' + id) + schema validation
+//     update: owner only + immutable ownerId/id + schema validation
+//     delete: owner only (existing doc owner, or idempotent no-op delete on caller's own "{uid}_*" docId)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isWeaponSlug(val) {
+      return val is string && val.size() >= 2 && val.size() <= 40 && val.matches('^[a-z0-9_-]{2,40}$');
+    }
+
+    function isValidRecoilPattern(val) {
+      return val is string
+        && val.size() >= 3
+        && val.size() <= 960
+        && val.matches('^-?([0-4]([.][0-9]{1,3})?|5([.]0{1,3})?),-?([0-4]([.][0-9]{1,3})?|5([.]0{1,3})?)(;-?([0-4]([.][0-9]{1,3})?|5([.]0{1,3})?),-?([0-4]([.][0-9]{1,3})?|5([.]0{1,3})?)){0,59}$');
+    }
+
+    function isValidTrainingSession(data) {
+      return data.keys().hasAll([
+          'ownerId', 'modeId', 'weaponId', 'armorTier',
+          'recoilEnabled', 'recoilSmoothingEnabled',
+          'score', 'accuracy', 'headshotRate', 'dps', 'avgTtkMs',
+          'kills', 'oneClips', 'oneClipRate',
+          'shotsFired', 'shotsHit', 'headshots', 'totalDamage',
+          'durationSec', 'smoothingActivePct', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'modeId', 'weaponId', 'armorTier',
+          'recoilEnabled', 'recoilSmoothingEnabled',
+          'score', 'accuracy', 'headshotRate', 'dps', 'avgTtkMs',
+          'kills', 'oneClips', 'oneClipRate',
+          'shotsFired', 'shotsHit', 'headshots', 'totalDamage',
+          'durationSec', 'smoothingActivePct', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && data.modeId in ['close_strafe', 'mid_tracking', 'flick_switch', 'aerial_arc', 'firing_range']
+        && isWeaponSlug(data.weaponId)
+        && data.armorTier in ['white', 'blue', 'purple', 'red']
+        && data.recoilEnabled is bool
+        && data.recoilSmoothingEnabled is bool
+        && isInRange(data.score, 0, 1000000)
+        && isInRange(data.accuracy, 0, 100)
+        && isInRange(data.headshotRate, 0, 100)
+        && isInRange(data.dps, 0, 10000)
+        && isInRange(data.avgTtkMs, 0, 60000)
+        && isInRange(data.kills, 0, 1000)
+        && isInRange(data.oneClips, 0, 1000)
+        && data.oneClips <= data.kills
+        && isInRange(data.oneClipRate, 0, 100)
+        && isInRange(data.shotsFired, 0, 100000)
+        && isInRange(data.shotsHit, 0, 100000)
+        && data.shotsHit <= data.shotsFired
+        && isInRange(data.headshots, 0, 100000)
+        && data.headshots <= data.shotsHit
+        && isInRange(data.totalDamage, 0, 1000000)
+        && isInRange(data.durationSec, 1, 3600)
+        && isInRange(data.smoothingActivePct, 0, 100)
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    function isValidUserSettings(data) {
+      return data.keys().hasAll([
+          'ownerId', 'apexSens', 'adsMultiplier', 'mouseDpi', 'fov',
+          'adsMode', 'crouchMode', 'recoilEnabled', 'recoilSmoothingEnabled',
+          'soundVolume', 'showDamageNumbers', 'damageNumberMode', 'showRecoilGraph',
+          'crosshairColor', 'crosshairSize', 'crosshairThickness', 'crosshairGap',
+          'crosshairDot', 'crosshairDynamic', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'apexSens', 'adsMultiplier', 'mouseDpi', 'fov',
+          'adsMode', 'crouchMode', 'recoilEnabled', 'recoilSmoothingEnabled',
+          'soundVolume', 'showDamageNumbers', 'damageNumberMode', 'showRecoilGraph',
+          'crosshairColor', 'crosshairSize', 'crosshairThickness', 'crosshairGap',
+          'crosshairDot', 'crosshairDynamic', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && isInRange(data.apexSens, 0.1, 20)
+        && isInRange(data.adsMultiplier, 0.2, 3.0)
+        && isInRange(data.mouseDpi, 100, 25600)
+        && isInRange(data.fov, 70, 110)
+        && data.adsMode in ['hold', 'toggle']
+        && data.crouchMode in ['hold', 'toggle']
+        && data.recoilEnabled is bool
+        && data.recoilSmoothingEnabled is bool
+        && isInRange(data.soundVolume, 0, 1)
+        && data.showDamageNumbers is bool
+        && data.damageNumberMode in ['stacking', 'floating']
+        && data.showRecoilGraph is bool
+        && isHexColor(data.crosshairColor)
+        && isInRange(data.crosshairSize, 2, 24)
+        && isInRange(data.crosshairThickness, 1, 6)
+        && isInRange(data.crosshairGap, 0, 20)
+        && data.crosshairDot is bool
+        && data.crosshairDynamic is bool
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserWeapon(data) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'name', 'category', 'inspiredBy', 'description',
+          'archetype', 'rpm', 'magSize', 'reloadSec', 'bodyDamage', 'headDamage',
+          'pellets', 'adsZoom', 'adsStrafeMult', 'hipSpreadDeg', 'adsSpreadDeg',
+          'isAuto', 'hasChoke', 'recoilPattern',
+          'smoothingMinDegPerSec', 'smoothingFullDegPerSec', 'smoothingMaxReduction',
+          'accentColor', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'name', 'category', 'inspiredBy', 'description',
+          'archetype', 'rpm', 'magSize', 'reloadSec', 'bodyDamage', 'headDamage',
+          'pellets', 'adsZoom', 'adsStrafeMult', 'hipSpreadDeg', 'adsSpreadDeg',
+          'isAuto', 'hasChoke', 'recoilPattern',
+          'smoothingMinDegPerSec', 'smoothingFullDegPerSec', 'smoothingMaxReduction',
+          'accentColor', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
+        && isWeaponSlug(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 30
+        && data.inspiredBy is string && data.inspiredBy.size() >= 1 && data.inspiredBy.size() <= 40
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 240
+        && data.archetype in ['smg', 'ar', 'pistol', 'shotgun']
+        && isInRange(data.rpm, 30, 1800)
+        && isInRange(data.magSize, 1, 60)
+        && isInRange(data.reloadSec, 0.3, 6.0)
+        && isInRange(data.bodyDamage, 1, 200)
+        && isInRange(data.headDamage, 1, 400)
+        && isInRange(data.pellets, 1, 16)
+        && isInRange(data.adsZoom, 1.0, 4.0)
+        && isInRange(data.adsStrafeMult, 0.25, 1.2)
+        && isInRange(data.hipSpreadDeg, 0, 12)
+        && isInRange(data.adsSpreadDeg, 0, 12)
+        && data.isAuto is bool
+        && data.hasChoke is bool
+        && isValidRecoilPattern(data.recoilPattern)
+        && isInRange(data.smoothingMinDegPerSec, 0.5, 25)
+        && isInRange(data.smoothingFullDegPerSec, 1, 40)
+        && data.smoothingFullDegPerSec >= data.smoothingMinDegPerSec
+        && isInRange(data.smoothingMaxReduction, 0, 0.98)
+        && isHexColor(data.accentColor)
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    match /training_sessions/{sessionId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidTrainingSession(request.resource.data);
+      allow update: if false;
+      allow delete: if isAuthenticated() && resource != null && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /user_settings/{userId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && request.resource.data.ownerId == userId
+        && isValidUserSettings(request.resource.data);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidUserSettings(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    match /user_weapons/{weaponDocId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && weaponDocId == request.auth.uid + '_' + request.resource.data.id
+        && isValidUserWeapon(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'id'])
+        && weaponDocId == request.auth.uid + '_' + request.resource.data.id
+        && isValidUserWeapon(request.resource.data);
+      allow delete: if isAuthenticated()
+        && ((resource != null && resource.data.ownerId == request.auth.uid)
+          || (resource == null
+            && weaponDocId.size() > request.auth.uid.size() + 1
+            && weaponDocId[0 : request.auth.uid.size() + 1] == request.auth.uid + '_'));
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
