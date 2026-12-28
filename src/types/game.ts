@@ -28,7 +28,9 @@ export type MovementState =
   | 'air'
   | 'lurch'
   | 'mantle'
-  | 'superglide';
+  | 'superglide'
+  | 'wallcling'
+  | 'wallbounce';
 
 export type SuperglideFeedbackStatus =
   | 'none'
@@ -211,6 +213,7 @@ export interface LiveHudState {
   } | null;
   damagePopups: DamagePopup[];
   superglide: SuperglideHudState;
+  wallBounces: number;
 }
 
 export interface SessionResult {

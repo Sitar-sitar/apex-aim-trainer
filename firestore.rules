@@ -32,20 +32,23 @@ rules_version = '2';
 //
 // Access Matrix:
 // - training_sessions/{sessionId}:
-//     get, list: owner only (resource.data.ownerId == request.auth.uid)
+//     get: owner only (resource != null && resource.data.ownerId == request.auth.uid)
+//     list: owner only (resource.data.ownerId == request.auth.uid)
 //     create: authenticated owner (request.resource.data.ownerId == request.auth.uid) + schema validation
 //     update: denied (recorded training results are immutable)
 //     delete: owner only (resource != null && resource.data.ownerId == request.auth.uid)
 // - user_settings/{userId}:
-//     get, list: owner only (request.auth.uid == userId)
+//     get: owner only (request.auth.uid == userId)
+//     list: denied (client only fetches own doc via get)
 //     create: owner only (request.resource.data.ownerId == userId) + schema validation
 //     update: owner only + immutable ownerId + schema validation
 //     delete: owner only (request.auth.uid == userId)
 // - user_weapons/{weaponDocId}:
-//     get, list: owner only (resource.data.ownerId == request.auth.uid)
-//     create: owner only (ownerId == request.auth.uid && docId == uid + '_' + id) + schema validation
+//     get: owner only (resource != null && resource.data.ownerId == request.auth.uid)
+//     list: owner only (resource.data.ownerId == request.auth.uid)
+//     create: owner only + schema validation (checked before docId match)
 //     update: owner only + immutable ownerId/id + schema validation
-//     delete: owner only (existing doc owner, or idempotent no-op delete on caller's own "{uid}_*" docId)
+//     delete: owner only (existing doc owner, or bounded idempotent no-op delete on caller's own "{uid}_{2..40}" docId)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -65,6 +68,10 @@ service cloud.firestore {
       return val is number && val >= minVal && val <= maxVal;
     }
 
+    function isIntInRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
     function isHexColor(val) {
       return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
     }
@@ -73,13 +80,14 @@ service cloud.firestore {
       return val is string && val.size() >= 2 && val.size() <= 40 && val.matches('^[a-z0-9_-]{2,40}$');
     }
 
-    function isBindCode(val, allowNone) {
+    function isBindCode(val, allowNone, allowWheel) {
       return val is string
         && val.size() >= 1
         && val.size() <= 24
         && val.matches('^[A-Za-z0-9]{1,24}$')
         && !(val in ['Escape', 'Mouse0', 'Mouse2'])
-        && (allowNone || val != 'None');
+        && (allowNone || val != 'None')
+        && (allowWheel || !(val in ['WheelUp', 'WheelDown']));
     }
 
     function isValidKeybinds(kb) {
@@ -94,19 +102,19 @@ service cloud.firestore {
           'jump', 'jumpAlt', 'crouchHold', 'crouchToggle',
           'reload', 'weaponNext', 'weaponPrev', 'clearWall'
         ])
-        && isBindCode(kb.moveForward, false)
-        && isBindCode(kb.tapStrafe, true)
-        && isBindCode(kb.moveBackward, false)
-        && isBindCode(kb.moveLeft, false)
-        && isBindCode(kb.moveRight, false)
-        && isBindCode(kb.jump, false)
-        && isBindCode(kb.jumpAlt, true)
-        && isBindCode(kb.crouchHold, false)
-        && isBindCode(kb.crouchToggle, true)
-        && isBindCode(kb.reload, false)
-        && isBindCode(kb.weaponNext, true)
-        && isBindCode(kb.weaponPrev, true)
-        && isBindCode(kb.clearWall, true);
+        && isBindCode(kb.moveForward, false, false)
+        && isBindCode(kb.tapStrafe, true, true)
+        && isBindCode(kb.moveBackward, false, false)
+        && isBindCode(kb.moveLeft, false, false)
+        && isBindCode(kb.moveRight, false, false)
+        && isBindCode(kb.jump, false, true)
+        && isBindCode(kb.jumpAlt, true, true)
+        && isBindCode(kb.crouchHold, false, false)
+        && isBindCode(kb.crouchToggle, true, false)
+        && isBindCode(kb.reload, false, false)
+        && isBindCode(kb.weaponNext, true, true)
+        && isBindCode(kb.weaponPrev, true, true)
+        && isBindCode(kb.clearWall, true, false);
     }
 
     function isValidRecoilPattern(val) {
@@ -139,23 +147,27 @@ service cloud.firestore {
         && data.armorTier in ['white', 'blue', 'purple', 'red']
         && data.recoilEnabled is bool
         && data.recoilSmoothingEnabled is bool
-        && isInRange(data.score, 0, 1000000)
+        && isIntInRange(data.score, 0, 1000000)
         && isInRange(data.accuracy, 0, 100)
         && isInRange(data.headshotRate, 0, 100)
         && isInRange(data.dps, 0, 10000)
-        && isInRange(data.avgTtkMs, 0, 60000)
-        && isInRange(data.kills, 0, 1000)
-        && isInRange(data.oneClips, 0, 1000)
+        && isIntInRange(data.avgTtkMs, 0, 60000)
+        && isIntInRange(data.kills, 0, 1000)
+        && isIntInRange(data.oneClips, 0, 1000)
         && data.oneClips <= data.kills
         && isInRange(data.oneClipRate, 0, 100)
-        && isInRange(data.shotsFired, 0, 100000)
-        && isInRange(data.shotsHit, 0, 100000)
+        && isIntInRange(data.shotsFired, 0, 100000)
+        && isIntInRange(data.shotsHit, 0, 100000)
         && data.shotsHit <= data.shotsFired
-        && isInRange(data.headshots, 0, 100000)
+        && isIntInRange(data.headshots, 0, 100000)
         && data.headshots <= data.shotsHit
-        && isInRange(data.totalDamage, 0, 1000000)
-        && isInRange(data.durationSec, 1, 3600)
+        && isIntInRange(data.totalDamage, 0, 1000000)
+        && isIntInRange(data.durationSec, 1, 3600)
         && isInRange(data.smoothingActivePct, 0, 100)
+        && (data.shotsFired > 0 || (data.shotsHit == 0 && data.accuracy == 0 && data.headshotRate == 0 && data.totalDamage == 0 && data.dps == 0 && data.score == 0 && data.smoothingActivePct == 0))
+        && (data.shotsHit > 0 || (data.headshots == 0 && data.headshotRate == 0 && data.totalDamage == 0 && data.dps == 0 && data.kills == 0 && data.score == 0 && data.accuracy == 0))
+        && (data.headshots > 0 || data.headshotRate == 0)
+        && (data.kills > 0 || (data.oneClips == 0 && data.oneClipRate == 0 && data.avgTtkMs == 0))
         && data.createdAt is timestamp
         && data.createdAt == request.time;
     }
@@ -178,8 +190,8 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
         && isInRange(data.apexSens, 0.1, 20)
         && isInRange(data.adsMultiplier, 0.2, 3.0)
-        && isInRange(data.mouseDpi, 100, 25600)
-        && isInRange(data.fov, 70, 110)
+        && isIntInRange(data.mouseDpi, 100, 25600)
+        && isIntInRange(data.fov, 70, 110)
         && data.adsMode in ['hold', 'toggle']
         && isValidKeybinds(data.keybinds)
         && data.recoilEnabled is bool
@@ -189,9 +201,9 @@ service cloud.firestore {
         && data.damageNumberMode in ['stacking', 'floating']
         && data.showRecoilGraph is bool
         && isHexColor(data.crosshairColor)
-        && isInRange(data.crosshairSize, 2, 24)
-        && isInRange(data.crosshairThickness, 1, 6)
-        && isInRange(data.crosshairGap, 0, 20)
+        && isIntInRange(data.crosshairSize, 2, 24)
+        && isIntInRange(data.crosshairThickness, 1, 6)
+        && isIntInRange(data.crosshairGap, 0, 20)
         && data.crosshairDot is bool
         && data.crosshairDynamic is bool
         && data.updatedAt is timestamp
@@ -225,14 +237,16 @@ service cloud.firestore {
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 240
         && data.archetype in ['smg', 'ar', 'pistol', 'shotgun']
         && data.spreadPattern in ['cone', 'star', 'horizontal']
-        && isInRange(data.rpm, 30, 1800)
-        && isInRange(data.magSize, 1, 60)
+        && isIntInRange(data.rpm, 30, 1800)
+        && isIntInRange(data.magSize, 1, 60)
         && isInRange(data.reloadSec, 0.3, 6.0)
-        && isInRange(data.bodyDamage, 1, 200)
-        && isInRange(data.headDamage, 1, 400)
-        && isInRange(data.pellets, 1, 16)
-        && isInRange(data.burstCount, 1, 6)
+        && isIntInRange(data.bodyDamage, 1, 200)
+        && isIntInRange(data.headDamage, 1, 400)
+        && data.headDamage >= data.bodyDamage
+        && isIntInRange(data.pellets, 1, 16)
+        && isIntInRange(data.burstCount, 1, 6)
         && isInRange(data.burstDelaySec, 0, 1.5)
+        && (data.burstCount > 1 || data.burstDelaySec == 0)
         && data.hasRampUp is bool
         && isInRange(data.adsZoom, 1.0, 4.0)
         && isInRange(data.adsStrafeMult, 0.25, 1.2)
@@ -243,7 +257,7 @@ service cloud.firestore {
         && isValidRecoilPattern(data.recoilPattern)
         && isInRange(data.smoothingMinDegPerSec, 0.5, 25)
         && isInRange(data.smoothingFullDegPerSec, 1, 40)
-        && data.smoothingFullDegPerSec >= data.smoothingMinDegPerSec
+        && data.smoothingFullDegPerSec >= data.smoothingMinDegPerSec + 0.5
         && isInRange(data.smoothingMaxReduction, 0, 0.98)
         && isHexColor(data.accentColor)
         && data.updatedAt is timestamp
@@ -251,7 +265,8 @@ service cloud.firestore {
     }
 
     match /training_sessions/{sessionId} {
-      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow get: if isAuthenticated() && resource != null && resource.data.ownerId == request.auth.uid;
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
         && isValidTrainingSession(request.resource.data);
@@ -260,7 +275,8 @@ service cloud.firestore {
     }
 
     match /user_settings/{userId} {
-      allow get, list: if isOwner(userId);
+      allow get: if isOwner(userId);
+      allow list: if false;
       allow create: if isOwner(userId)
         && request.resource.data.ownerId == userId
         && isValidUserSettings(request.resource.data);
@@ -271,20 +287,22 @@ service cloud.firestore {
     }
 
     match /user_weapons/{weaponDocId} {
-      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow get: if isAuthenticated() && resource != null && resource.data.ownerId == request.auth.uid;
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
-        && weaponDocId == request.auth.uid + '_' + request.resource.data.id
-        && isValidUserWeapon(request.resource.data);
+        && isValidUserWeapon(request.resource.data)
+        && weaponDocId == request.auth.uid + '_' + request.resource.data.id;
       allow update: if isAuthenticated()
         && resource.data.ownerId == request.auth.uid
         && areImmutableFieldsUnchanged(['ownerId', 'id'])
-        && weaponDocId == request.auth.uid + '_' + request.resource.data.id
-        && isValidUserWeapon(request.resource.data);
+        && isValidUserWeapon(request.resource.data)
+        && weaponDocId == request.auth.uid + '_' + request.resource.data.id;
       allow delete: if isAuthenticated()
         && ((resource != null && resource.data.ownerId == request.auth.uid)
           || (resource == null
-            && weaponDocId.size() > request.auth.uid.size() + 1
+            && weaponDocId.size() >= request.auth.uid.size() + 3
+            && weaponDocId.size() <= request.auth.uid.size() + 41
             && weaponDocId[0 : request.auth.uid.size() + 1] == request.auth.uid + '_'));
     }
 

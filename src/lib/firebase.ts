@@ -264,6 +264,38 @@ export async function saveTrainingSession(
   const path = 'training_sessions';
   try {
     const db = requireDb();
+    const shotsFired = Math.round(clamp(result.shotsFired, 0, 100000));
+    const shotsHit = Math.min(
+      shotsFired,
+      Math.round(clamp(result.shotsHit, 0, 100000))
+    );
+    const headshots = Math.min(
+      shotsHit,
+      Math.round(clamp(result.headshots, 0, 100000))
+    );
+    const kills = shotsHit > 0 ? Math.round(clamp(result.kills, 0, 1000)) : 0;
+    const oneClips = Math.min(
+      kills,
+      Math.round(clamp(result.oneClips, 0, 1000))
+    );
+    const accuracy =
+      shotsHit > 0 ? Number(clamp(result.accuracy, 0, 100).toFixed(1)) : 0;
+    const headshotRate =
+      headshots > 0 ? Number(clamp(result.headshotRate, 0, 100).toFixed(1)) : 0;
+    const totalDamage =
+      shotsHit > 0 ? Math.round(clamp(result.totalDamage, 0, 1000000)) : 0;
+    const dps =
+      shotsHit > 0 ? Number(clamp(result.dps, 0, 10000).toFixed(1)) : 0;
+    const score =
+      shotsHit > 0 ? Math.round(clamp(result.score, 0, 1000000)) : 0;
+    const avgTtkMs =
+      kills > 0 ? Math.round(clamp(result.avgTtkMs, 0, 60000)) : 0;
+    const oneClipRate =
+      kills > 0 ? Number(clamp(result.oneClipRate, 0, 100).toFixed(1)) : 0;
+    const smoothingActivePct =
+      shotsFired > 0
+        ? Number(clamp(result.smoothingActivePct, 0, 100).toFixed(1))
+        : 0;
     const payload = {
       ownerId: user.uid,
       modeId: result.modeId,
@@ -271,22 +303,20 @@ export async function saveTrainingSession(
       armorTier: result.armorTier,
       recoilEnabled: Boolean(result.recoilEnabled),
       recoilSmoothingEnabled: Boolean(result.recoilSmoothingEnabled),
-      score: Math.round(clamp(result.score, 0, 1000000)),
-      accuracy: Number(clamp(result.accuracy, 0, 100).toFixed(1)),
-      headshotRate: Number(clamp(result.headshotRate, 0, 100).toFixed(1)),
-      dps: Number(clamp(result.dps, 0, 10000).toFixed(1)),
-      avgTtkMs: Math.round(clamp(result.avgTtkMs, 0, 60000)),
-      kills: Math.round(clamp(result.kills, 0, 1000)),
-      oneClips: Math.round(clamp(result.oneClips, 0, 1000)),
-      oneClipRate: Number(clamp(result.oneClipRate, 0, 100).toFixed(1)),
-      shotsFired: Math.round(clamp(result.shotsFired, 0, 100000)),
-      shotsHit: Math.round(clamp(result.shotsHit, 0, 100000)),
-      headshots: Math.round(clamp(result.headshots, 0, 100000)),
-      totalDamage: Math.round(clamp(result.totalDamage, 0, 1000000)),
+      score,
+      accuracy,
+      headshotRate,
+      dps,
+      avgTtkMs,
+      kills,
+      oneClips,
+      oneClipRate,
+      shotsFired,
+      shotsHit,
+      headshots,
+      totalDamage,
       durationSec: Math.round(clamp(result.durationSec, 1, 3600)),
-      smoothingActivePct: Number(
-        clamp(result.smoothingActivePct, 0, 100).toFixed(1)
-      ),
+      smoothingActivePct,
       createdAt: serverTimestamp(),
     };
     const docRef = await addDoc(collection(db, path), payload);

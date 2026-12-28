@@ -77,13 +77,13 @@ export const MODES: Record<ModeId, ModeDefinition> = {
     id: 'movement_gym',
     name: 'スーパーグライド＆キャラコン練習場',
     shortName: 'MOVEMENT GYM',
-    subtitle: '3段階の高さボックス・ギャップ越え・柱タップストレイフ専用マップ',
+    subtitle: '実戦準拠スーパーグライド・壁ジャンプ・タップストレイフ専用マップ',
     description:
-      '低・中・高の3種ボックス、ギャップ越えコース、柱タップストレイフコース、実戦ダミーを備えたキャラコン専用マップ。よじ登り(MANTLE)頂点でJump＋しゃがみ同時押しのタイミングをリアルタイム計測できます。',
+      '低・中・高の3種ボックス、ギャップ越えコース、紫ラインの壁ジャンプ専用ウォール、柱タップストレイフコース、実戦ダミーを備えたキャラコン専用マップ。よじ登り(MANTLE)頂点での厳格なJump先押しスーパーグライドと壁ジャンプ→タップストレイフ連携を鍛えられます。',
     durationSec: 0,
     recommendedWeapon: 'r99_smg',
     engagementRange: 'フリーマップ',
-    focusTag: 'スーパーグライド / タップストレイフ',
+    focusTag: 'SG / 壁ジャンプ / タップストレイフ',
     accent: '#fbbf24',
   },
 };

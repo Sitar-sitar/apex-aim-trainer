@@ -89,19 +89,28 @@ export function sanitizeWeaponDefinition(
   const smoothingMin = Number(
     clamp(Number(input.smoothingMinDegPerSec ?? 3.5), 0.5, 25).toFixed(2)
   );
-  const smoothingFull = Number(
+  let smoothingFull = Number(
     clamp(
       Number(input.smoothingFullDegPerSec ?? 8.5),
       smoothingMin + 0.5,
       40
     ).toFixed(2)
   );
+  if (smoothingFull < smoothingMin + 0.5) {
+    smoothingFull = Math.min(40, Number((smoothingFull + 0.01).toFixed(2)));
+  }
 
   const burstCount = Math.round(clamp(Number(input.burstCount ?? 1), 1, 6));
   const burstDelaySec =
     burstCount > 1
       ? Number(clamp(Number(input.burstDelaySec ?? 0.28), 0.05, 1.5).toFixed(2))
       : 0;
+
+  const bodyDamage = Math.round(clamp(Number(input.bodyDamage ?? 14), 1, 200));
+  const headDamage = Math.max(
+    bodyDamage,
+    Math.round(clamp(Number(input.headDamage ?? 24), 1, 400))
+  );
 
   return {
     id,
@@ -116,8 +125,8 @@ export function sanitizeWeaponDefinition(
     rpm: Math.round(clamp(Number(input.rpm ?? 720), 30, 1800)),
     magSize: Math.round(clamp(Number(input.magSize ?? 25), 1, 60)),
     reloadSec: Number(clamp(Number(input.reloadSec ?? 1.6), 0.3, 6.0).toFixed(2)),
-    bodyDamage: Math.round(clamp(Number(input.bodyDamage ?? 14), 1, 200)),
-    headDamage: Math.round(clamp(Number(input.headDamage ?? 24), 1, 400)),
+    bodyDamage,
+    headDamage,
     pellets: Math.round(clamp(Number(input.pellets ?? 1), 1, 16)),
     burstCount,
     burstDelaySec,

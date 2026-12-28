@@ -321,4 +321,54 @@ export class SoundEngine {
       osc.stop(t + 0.18);
     });
   }
+
+  playWallBounce(isFull: boolean) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const master = this.volume;
+
+    // Boot-kick impact thump
+    const thump = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(210, now);
+    thump.frequency.exponentialRampToValueAtTime(75, now + 0.08);
+    thumpGain.gain.setValueAtTime((isFull ? 0.24 : 0.18) * master, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    thump.connect(thumpGain);
+    thumpGain.connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.09);
+
+    // Brisk upward air whoosh
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(700, now);
+    bp.frequency.exponentialRampToValueAtTime(2100, now + 0.13);
+    bp.Q.setValueAtTime(1.1, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime((isFull ? 0.2 : 0.14) * master, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.145);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.155);
+
+    // Crisp bounce pitch cue
+    const cue = ctx.createOscillator();
+    const cueGain = ctx.createGain();
+    cue.type = 'sine';
+    cue.frequency.setValueAtTime(isFull ? 820 : 620, now + 0.015);
+    cue.frequency.exponentialRampToValueAtTime(isFull ? 1180 : 840, now + 0.12);
+    cueGain.gain.setValueAtTime((isFull ? 0.16 : 0.11) * master, now + 0.015);
+    cueGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    cue.connect(cueGain);
+    cueGain.connect(ctx.destination);
+    cue.start(now + 0.015);
+    cue.stop(now + 0.14);
+  }
 }

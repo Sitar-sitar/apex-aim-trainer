@@ -160,12 +160,18 @@ export const KEYBIND_ACTION_LIST: KeybindActionMeta[] = [
 ];
 
 const FORBIDDEN_CODES = new Set(['Escape', 'Mouse0', 'Mouse2']);
+const WHEEL_CODES = new Set(['WheelUp', 'WheelDown']);
 const VALID_CODE_RE = /^[A-Za-z0-9]{1,24}$/;
 
-export function isValidBindCode(code: unknown, allowNone = false): code is string {
+export function isValidBindCode(
+  code: unknown,
+  allowNone = false,
+  allowWheel = true
+): code is string {
   if (typeof code !== 'string') return false;
   if (code === 'None') return allowNone;
   if (FORBIDDEN_CODES.has(code)) return false;
+  if (!allowWheel && WHEEL_CODES.has(code)) return false;
   return VALID_CODE_RE.test(code);
 }
 
@@ -177,31 +183,32 @@ export function sanitizeKeybinds(
   const pick = (
     key: KeybindAction,
     fallback: string,
-    allowNone: boolean
+    allowNone: boolean,
+    allowWheel: boolean
   ): string => {
     const val = src[key];
-    return isValidBindCode(val, allowNone) ? val : fallback;
+    return isValidBindCode(val, allowNone, allowWheel) ? val : fallback;
   };
 
   const fallbackHold =
-    legacyCrouchKey && isValidBindCode(legacyCrouchKey, false)
+    legacyCrouchKey && isValidBindCode(legacyCrouchKey, false, false)
       ? legacyCrouchKey
       : DEFAULT_KEYBINDS.crouchHold;
 
   return {
-    moveForward: pick('moveForward', DEFAULT_KEYBINDS.moveForward, false),
-    tapStrafe: pick('tapStrafe', DEFAULT_KEYBINDS.tapStrafe, true),
-    moveBackward: pick('moveBackward', DEFAULT_KEYBINDS.moveBackward, false),
-    moveLeft: pick('moveLeft', DEFAULT_KEYBINDS.moveLeft, false),
-    moveRight: pick('moveRight', DEFAULT_KEYBINDS.moveRight, false),
-    jump: pick('jump', DEFAULT_KEYBINDS.jump, false),
-    jumpAlt: pick('jumpAlt', DEFAULT_KEYBINDS.jumpAlt, true),
-    crouchHold: pick('crouchHold', fallbackHold, false),
-    crouchToggle: pick('crouchToggle', DEFAULT_KEYBINDS.crouchToggle, true),
-    reload: pick('reload', DEFAULT_KEYBINDS.reload, false),
-    weaponNext: pick('weaponNext', DEFAULT_KEYBINDS.weaponNext, true),
-    weaponPrev: pick('weaponPrev', DEFAULT_KEYBINDS.weaponPrev, true),
-    clearWall: pick('clearWall', DEFAULT_KEYBINDS.clearWall, true),
+    moveForward: pick('moveForward', DEFAULT_KEYBINDS.moveForward, false, false),
+    tapStrafe: pick('tapStrafe', DEFAULT_KEYBINDS.tapStrafe, true, true),
+    moveBackward: pick('moveBackward', DEFAULT_KEYBINDS.moveBackward, false, false),
+    moveLeft: pick('moveLeft', DEFAULT_KEYBINDS.moveLeft, false, false),
+    moveRight: pick('moveRight', DEFAULT_KEYBINDS.moveRight, false, false),
+    jump: pick('jump', DEFAULT_KEYBINDS.jump, false, true),
+    jumpAlt: pick('jumpAlt', DEFAULT_KEYBINDS.jumpAlt, true, true),
+    crouchHold: pick('crouchHold', fallbackHold, false, false),
+    crouchToggle: pick('crouchToggle', DEFAULT_KEYBINDS.crouchToggle, true, false),
+    reload: pick('reload', DEFAULT_KEYBINDS.reload, false, false),
+    weaponNext: pick('weaponNext', DEFAULT_KEYBINDS.weaponNext, true, true),
+    weaponPrev: pick('weaponPrev', DEFAULT_KEYBINDS.weaponPrev, true, true),
+    clearWall: pick('clearWall', DEFAULT_KEYBINDS.clearWall, true, false),
   };
 }
 

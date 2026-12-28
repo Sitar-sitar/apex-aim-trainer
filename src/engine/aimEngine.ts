@@ -44,13 +44,24 @@ const APEX_GRAVITY = 18.8;
 const APEX_LURCH_WINDOW = 0.5; // post-jump tap-strafe & lurch window
 const APEX_BHOP_BUFFER = 0.14; // landing jump buffer for b-hop
 
-// Superglide & mantle constants
+// Superglide & mantle constants (real-Apex 1-frame Jump-first difficulty)
 const APEX_SUPERGLIDE_SPEED_PERFECT = 13.4;
-const APEX_SUPERGLIDE_SPEED_GOOD = 12.6;
+const APEX_SUPERGLIDE_SPEED_GOOD = 12.2;
 const APEX_SUPERGLIDE_JUMP_VEL = 5.15;
-const APEX_MANTLE_WINDOW_START = 0.76;
-const APEX_POST_MANTLE_WINDOW = 0.095;
+const APEX_MANTLE_WINDOW_START = 0.89;
+const APEX_MANTLE_PERFECT_START = 0.92;
+const APEX_POST_MANTLE_WINDOW = 0.032;
 const APEX_POST_MANTLE_LATE = 0.24;
+const APEX_SUPERGLIDE_PERFECT_MS = 14;
+const APEX_SUPERGLIDE_GOOD_MS = 30;
+const APEX_SUPERGLIDE_CHORD_MAX_MS = 32;
+
+// Wall-Bounce (wall jump) constants
+const APEX_WALLBOUNCE_VEL_Y = 8.45;
+const APEX_FATIGUE_WB_VEL_Y = 7.35;
+const APEX_WALL_CLING_MAX = 0.24;
+const APEX_WALL_COYOTE_MAX = 0.15;
+const APEX_WALL_JUMP_BUFFER = 0.12;
 
 interface WorldBox {
   id: string;
@@ -60,6 +71,7 @@ interface WorldBox {
   maxZ: number;
   topY: number;
   climbable: boolean;
+  wallBounceable: boolean;
 }
 
 type TargetBehavior =
@@ -193,6 +205,23 @@ export class AimEngine {
   private superglideLastStatus: SuperglideFeedbackStatus = 'none';
   private superglideLastDeltaMs: number | null = null;
   private superglideFeedbackTimer = 0;
+  private superglideJumpWasCoreWindow = false;
+  private lastJumpOnlyMissMs = 0;
+
+  // Wall-Cling & Wall-Bounce state
+  private isWallClinging = false;
+  private wallClingTimer = 0;
+  private wallCoyoteTimer = 0;
+  private wallJumpBufferTimer = 0;
+  private wallBounceCooldown = 0;
+  private wallBounceBoostTimer = 0;
+  private wallNormalX = 0;
+  private wallNormalZ = 0;
+  private wallApproachVelX = 0;
+  private wallApproachVelZ = 0;
+  private wasSlideJumpAir = false;
+  private wallBouncedThisAir = false;
+  private wallBounces = 0;
 
   // Weapon, burst & Nemesis ramp-up state
   private ammo = 27;
@@ -515,6 +544,21 @@ export class AimEngine {
     this.superglideLastStatus = 'none';
     this.superglideLastDeltaMs = null;
     this.superglideFeedbackTimer = 0;
+    this.superglideJumpWasCoreWindow = false;
+    this.lastJumpOnlyMissMs = 0;
+    this.isWallClinging = false;
+    this.wallClingTimer = 0;
+    this.wallCoyoteTimer = 0;
+    this.wallJumpBufferTimer = 0;
+    this.wallBounceCooldown = 0;
+    this.wallBounceBoostTimer = 0;
+    this.wallNormalX = 0;
+    this.wallNormalZ = 0;
+    this.wallApproachVelX = 0;
+    this.wallApproachVelZ = 0;
+    this.wasSlideJumpAir = false;
+    this.wallBouncedThisAir = false;
+    this.wallBounces = 0;
     this.currentEyeHeight = STAND_EYE_HEIGHT;
     this.crouchBlend = 0;
     this.cameraRoll = 0;
@@ -710,18 +754,24 @@ export class AimEngine {
 
       // 3. Right Tap-Strafe Pillar Course (x = 12.0)
       this.addClimbableBox('ts_launch', 12.0, 6.8, 2.8, 1.45, 2.2, 0x00f5d4, true);
-      this.addClimbableBox('ts_pillar_1', 12.0, 1.0, 2.0, 3.6, 2.0, 0xa855f7, false);
-      this.addClimbableBox('ts_pillar_2', 12.0, -6.0, 2.0, 3.6, 2.0, 0xa855f7, false);
+      this.addClimbableBox('ts_pillar_1', 12.0, 1.0, 2.0, 3.6, 2.0, 0xa855f7, false, true);
+      this.addClimbableBox('ts_pillar_2', 12.0, -6.0, 2.0, 3.6, 2.0, 0xa855f7, false, true);
 
-      // 4. Back Chain-Superglide Crates
+      // 4. Dedicated Wall-Bounce Walls (forms 3.4m corridor on right + left + head-on back wall)
+      this.addClimbableBox('wb_wall_right', 17.2, 1.5, 0.8, 3.6, 8.0, 0xc084fc, false, true);
+      this.addClimbableBox('wb_wall_left', -17.8, 2.0, 0.8, 3.6, 7.5, 0xc084fc, false, true);
+      this.addClimbableBox('wb_wall_back', 11.5, -12.0, 6.0, 3.4, 0.8, 0xc084fc, false, true);
+
+      // 5. Back Chain-Superglide Crates
       this.addClimbableBox('chain_left', -4.5, -8.5, 2.8, 1.25, 2.2, 0x38bdf8, true);
       this.addClimbableBox('chain_mid', 0.5, -12.2, 2.8, 1.55, 2.2, 0xf59e0b, true);
       this.addClimbableBox('chain_right', 5.5, -8.5, 2.8, 1.25, 2.2, 0x38bdf8, true);
     }
 
     if (this.modeId === 'firing_range') {
-      // Unobtrusive climbable crate on the right edge for quick Superglide warmups
+      // Unobtrusive climbable crate + wall-bounce panel on the right edge
       this.addClimbableBox('fr_sg_crate', 7.4, 4.6, 2.2, 1.25, 2.0, 0xf59e0b, true);
+      this.addClimbableBox('fr_wb_wall', 9.8, 1.2, 0.6, 3.4, 4.6, 0xc084fc, false, true);
 
       const rwGeo = new THREE.BoxGeometry(0.4, 5.6, 8.5);
       const rwMat = new THREE.MeshStandardMaterial({
@@ -789,7 +839,8 @@ export class AimEngine {
     height: number,
     depth: number,
     trimHex: number,
-    climbable = true
+    climbable = true,
+    wallBounceable = true
   ) {
     const bodyMat = new THREE.MeshStandardMaterial({
       color: climbable ? 0x1e293b : 0x162032,
@@ -839,6 +890,20 @@ export class AimEngine {
     east.position.set(cx + width / 2 - t / 2, edgeY, cz);
     this.scene.add(north, south, west, east);
 
+    // Glowing horizontal indicator band at eye/jump height for dedicated Wall-Bounce surfaces
+    if (!climbable && wallBounceable) {
+      const wbBand = new THREE.Mesh(
+        new THREE.BoxGeometry(width + 0.02, 0.1, depth + 0.02),
+        new THREE.MeshBasicMaterial({
+          color: trimHex,
+          transparent: true,
+          opacity: 0.75,
+        })
+      );
+      wbBand.position.set(cx, Math.min(1.65, height - 0.35), cz);
+      this.scene.add(wbBand);
+    }
+
     this.worldBoxes.push({
       id,
       minX: cx - width / 2,
@@ -847,6 +912,7 @@ export class AimEngine {
       maxZ: cz + depth / 2,
       topY: height,
       climbable,
+      wallBounceable,
     });
   }
 
@@ -974,7 +1040,7 @@ export class AimEngine {
       this.createTarget('aerial_arc', 0, -13.0);
     } else if (this.modeId === 'movement_gym') {
       this.createTarget('close_strafe', 0, -16.8);
-      this.createTarget('static', 16.0, -2.5);
+      this.createTarget('static', 15.8, -9.5);
     } else {
       this.createTarget('close_strafe', -3.5, -5.0);
       this.createTarget('mid_tracking', 1.5, -19.5);
@@ -1234,10 +1300,13 @@ export class AimEngine {
       this.isSliding = false;
       // Jumping clears toggle crouch (hold crouch stays active for b-hop!)
       this.isCrouchToggled = false;
+      this.wasSlideJumpAir = wasSlide;
+      this.wallBouncedThisAir = false;
       this.playerVel.y = wasSlide ? APEX_SLIDE_JUMP_VEL : APEX_JUMP_VEL;
       this.isGrounded = false;
       this.lurchElapsed = 0;
       this.bhopBufferTimer = 0;
+      this.wallJumpBufferTimer = 0;
 
       // If a directional strafe key was pressed right before jump (<= 65ms), carry its lurch onto takeoff
       if (this.lastDirPress && performance.now() - this.lastDirPress.timeMs <= 65) {
@@ -1245,9 +1314,15 @@ export class AimEngine {
         this.lastDirPress = null;
         this.applyApexLurch(kind, false, 1);
       }
+    } else if (
+      (this.isWallClinging || this.wallCoyoteTimer > 0) &&
+      this.wallBounceCooldown <= 0
+    ) {
+      this.executeWallBounce();
     } else {
-      // Buffer jump right before landing for crisp Apex Bunny-Hop
+      // Buffer jump right before landing (B-hop) or wall contact (Wall Bounce)
       this.bhopBufferTimer = APEX_BHOP_BUFFER;
+      this.wallJumpBufferTimer = APEX_WALL_JUMP_BUFFER;
     }
   }
 
@@ -1467,13 +1542,103 @@ export class AimEngine {
     this.pendingSuperglideJumpMs = 0;
     this.pendingSuperglideCrouchMs = 0;
     this.superglideAttemptedThisMantle = false;
+    this.superglideJumpWasCoreWindow = false;
+    this.lastJumpOnlyMissMs = 0;
     this.postMantleGlideTimer = 0;
     this.postMantleLateTimer = 0;
+    this.isWallClinging = false;
+    this.wallClingTimer = 0;
+    this.wallCoyoteTimer = 0;
+    this.wallJumpBufferTimer = 0;
 
     this.isSliding = false;
     this.isCrouchToggled = false;
     this.playerVel.set(0, 0, 0);
     this.sound.playMantle();
+  }
+
+  private executeWallBounce() {
+    const kb = this.settings.keybinds;
+    const nx = this.wallNormalX;
+    const nz = this.wallNormalZ;
+    const tx = -nz;
+    const tz = nx;
+
+    const incomingSpeed = Math.hypot(
+      this.wallApproachVelX,
+      this.wallApproachVelZ
+    );
+    const isFull =
+      !this.wallBouncedThisAir && (incomingSpeed >= 5.2 || this.wasSlideJumpAir);
+
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    let forwardInput = 0;
+    let rightInput = 0;
+    if (this.activeInputs.has(kb.moveForward)) forwardInput += 1;
+    if (this.activeInputs.has(kb.moveBackward)) forwardInput -= 1;
+    if (this.activeInputs.has(kb.moveRight)) rightInput += 1;
+    if (this.activeInputs.has(kb.moveLeft)) rightInput -= 1;
+
+    const wishDir = new THREE.Vector3();
+    if (forwardInput !== 0 || rightInput !== 0) {
+      wishDir
+        .addScaledVector(fwd, forwardInput)
+        .addScaledVector(rgt, rightInput)
+        .normalize();
+    }
+
+    const tangentWish = wishDir.x * tx + wishDir.z * tz;
+    const intoWallWish = wishDir.x * -nx + wishDir.z * -nz;
+    const vParallel = this.wallApproachVelX * tx + this.wallApproachVelZ * tz;
+
+    const outSpeed = (isFull ? 7.2 : 5.6) + (intoWallWish <= 0.35 ? 0.6 : 0);
+    const tangentSpeed = Math.max(
+      -7.8,
+      Math.min(7.8, vParallel * 0.85 + tangentWish * 2.4)
+    );
+
+    let vx = nx * outSpeed + tx * tangentSpeed;
+    let vz = nz * outSpeed + tz * tangentSpeed;
+    const mag = Math.hypot(vx, vz);
+    const minSpeed = isFull ? 9.2 : 7.4;
+    const maxSpeed = 11.8;
+    const clampedMag = Math.max(minSpeed, Math.min(maxSpeed, mag || minSpeed));
+    if (mag > 0.001) {
+      vx = (vx / mag) * clampedMag;
+      vz = (vz / mag) * clampedMag;
+    } else {
+      vx = nx * clampedMag;
+      vz = nz * clampedMag;
+    }
+
+    this.playerVel.set(
+      vx,
+      isFull ? APEX_WALLBOUNCE_VEL_Y : APEX_FATIGUE_WB_VEL_Y,
+      vz
+    );
+    this.playerPos.x += nx * 0.08;
+    this.playerPos.z += nz * 0.08;
+
+    this.lurchElapsed = 0; // enable immediate Wall-Bounce -> Tap-Strafe chaining!
+    this.isWallClinging = false;
+    this.wallClingTimer = 0;
+    this.wallCoyoteTimer = 0;
+    this.wallJumpBufferTimer = 0;
+    this.wallBounceCooldown = 0.24;
+    this.wallBounceBoostTimer = 0.55;
+    this.wallBouncedThisAir = true;
+    this.wallBounces++;
+    this.superglideFovKick = Math.max(
+      this.superglideFovKick,
+      isFull ? 4.5 : 2.8
+    );
+
+    this.sound.playWallBounce(isFull);
+    this.showBanner(
+      isFull ? 'WALL BOUNCE!' : 'FATIGUE WALL BOUNCE',
+      'crack'
+    );
   }
 
   private isInSuperglideWindow(): boolean {
@@ -1503,7 +1668,10 @@ export class AimEngine {
   }
 
   private executeSuperglide(deltaMs: number) {
-    const isPerfect = deltaMs >= -5 && deltaMs <= 25;
+    const isPerfect =
+      deltaMs >= 0 &&
+      deltaMs <= APEX_SUPERGLIDE_PERFECT_MS &&
+      this.superglideJumpWasCoreWindow;
     const kb = this.settings.keybinds;
 
     // Snap cleanly onto top lip so player clears the ledge in ANY launch direction (W/A/S/D)
@@ -1552,9 +1720,11 @@ export class AimEngine {
     this.lurchElapsed = 0; // allows immediate Superglide -> Tap-Strafe chaining!
     this.mantleCooldown = 0.28;
     this.superglideBoostTimer = 0.65;
-    this.superglideFovKick = isPerfect ? 7.5 : 5.5;
+    this.superglideFovKick = isPerfect ? 7.5 : 5.0;
     this.superglideCrouchAirTimer = 0.45;
     this.superglideAttemptedThisMantle = true;
+    this.superglideJumpWasCoreWindow = false;
+    this.lastJumpOnlyMissMs = 0;
 
     const roundedDelta = Math.round(deltaMs);
     this.superglideAttempts++;
@@ -1581,15 +1751,35 @@ export class AimEngine {
     const nowMs = performance.now();
     if (
       this.pendingSuperglideJumpMs > 0 &&
-      !this.superglideAttemptedThisMantle &&
-      nowMs - this.pendingSuperglideJumpMs <= 65
+      !this.superglideAttemptedThisMantle
     ) {
       const deltaMs = nowMs - this.pendingSuperglideJumpMs;
-      this.pendingSuperglideJumpMs = 0;
+      if (deltaMs >= 0 && deltaMs <= APEX_SUPERGLIDE_GOOD_MS) {
+        this.pendingSuperglideJumpMs = 0;
+        this.lastCrouchPressMs = nowMs;
+        this.executeSuperglide(deltaMs);
+        if (isHold) this.isCrouchHoldActive = true;
+        return true;
+      } else if (deltaMs > APEX_SUPERGLIDE_GOOD_MS && deltaMs <= 140) {
+        this.pendingSuperglideJumpMs = 0;
+        this.lastCrouchPressMs = nowMs;
+        this.recordSuperglideMiss('crouch_late', Math.round(deltaMs));
+        if (isHold) this.isCrouchHoldActive = true;
+        return true;
+      }
+    }
+    if (
+      this.lastJumpOnlyMissMs > 0 &&
+      nowMs - this.lastJumpOnlyMissMs <= 140 &&
+      this.superglideLastStatus === 'jump_only'
+    ) {
+      // Upgrade recent jump_only miss in-place without double-incrementing attempts
+      this.superglideLastStatus = 'crouch_late';
+      this.superglideLastDeltaMs = Math.round(nowMs - this.lastJumpOnlyMissMs);
+      this.superglideFeedbackTimer = 1.9;
+      this.lastJumpOnlyMissMs = 0;
       this.lastCrouchPressMs = nowMs;
-      this.executeSuperglide(deltaMs);
-      if (isHold) this.isCrouchHoldActive = true;
-      return true;
+      return false;
     }
     this.lastCrouchPressMs = nowMs;
     if (this.isInSuperglideWindow() && !this.superglideAttemptedThisMantle) {
@@ -1654,12 +1844,22 @@ export class AimEngine {
         if (
           this.pendingSuperglideCrouchMs > 0 &&
           !this.superglideAttemptedThisMantle &&
-          nowMs - this.pendingSuperglideCrouchMs <= 55
+          nowMs - this.pendingSuperglideCrouchMs <= 65
         ) {
-          const deltaMs = this.pendingSuperglideCrouchMs - nowMs;
+          // Real Apex requires Jump BEFORE or same-ms as Crouch; Crouch-first fails as crouch_early!
+          const deltaMs = Math.round(this.pendingSuperglideCrouchMs - nowMs);
           this.pendingSuperglideCrouchMs = 0;
           this.lastJumpPressMs = nowMs;
-          this.executeSuperglide(deltaMs);
+          this.recordSuperglideMiss('crouch_early', deltaMs);
+          if (this.isMantling) {
+            this.playerPos.x = this.mantleEndPos.x;
+            this.playerPos.z = this.mantleEndPos.z;
+            this.jumpOffsetY = this.mantleEndPos.y;
+            this.isMantling = false;
+            this.mantleBox = null;
+            this.isGrounded = true;
+          }
+          this.triggerJump();
         } else {
           this.lastJumpPressMs = nowMs;
           if (
@@ -1667,6 +1867,12 @@ export class AimEngine {
             !this.superglideAttemptedThisMantle
           ) {
             this.pendingSuperglideJumpMs = nowMs;
+            this.superglideJumpWasCoreWindow =
+              (this.isMantling &&
+                this.mantleDuration > 0 &&
+                this.mantleElapsed / this.mantleDuration >=
+                  APEX_MANTLE_PERFECT_START) ||
+              this.postMantleGlideTimer >= 0.006;
           } else if (
             this.isMantleEarlyZone() &&
             !this.superglideAttemptedThisMantle
@@ -1768,6 +1974,16 @@ export class AimEngine {
       this.superglideBoostTimer = 0;
       this.superglideFovKick = 0;
       this.superglideCrouchAirTimer = 0;
+      this.superglideJumpWasCoreWindow = false;
+      this.lastJumpOnlyMissMs = 0;
+      this.isWallClinging = false;
+      this.wallClingTimer = 0;
+      this.wallCoyoteTimer = 0;
+      this.wallJumpBufferTimer = 0;
+      this.wallBounceCooldown = 0;
+      this.wallBounceBoostTimer = 0;
+      this.wasSlideJumpAir = false;
+      this.wallBouncedThisAir = false;
       this.tapStrafeFeedbackTimer = 0;
       this.lastYawDelta = 0;
       this.lastDirPress = null;
@@ -2455,18 +2671,32 @@ export class AimEngine {
     if (this.superglideFovKick > 0) {
       this.superglideFovKick = Math.max(0, this.superglideFovKick - 16 * dt);
     }
+    if (this.wallBounceCooldown > 0) {
+      this.wallBounceCooldown = Math.max(0, this.wallBounceCooldown - dt);
+    }
+    if (this.wallBounceBoostTimer > 0) {
+      this.wallBounceBoostTimer = Math.max(0, this.wallBounceBoostTimer - dt);
+    }
+    if (this.wallJumpBufferTimer > 0) {
+      this.wallJumpBufferTimer = Math.max(0, this.wallJumpBufferTimer - dt);
+    }
+    if (this.wallCoyoteTimer > 0) {
+      this.wallCoyoteTimer = Math.max(0, this.wallCoyoteTimer - dt);
+    }
     if (!this.isGrounded && !this.isMantling) {
       this.lurchElapsed += dt;
     }
 
-    // Expire pending Superglide chord windows cleanly
+    // Expire pending Superglide chord windows cleanly (strict real-Apex 32ms chord)
     const nowMs = performance.now();
     if (
       this.pendingSuperglideJumpMs > 0 &&
-      nowMs - this.pendingSuperglideJumpMs > 65
+      nowMs - this.pendingSuperglideJumpMs > APEX_SUPERGLIDE_CHORD_MAX_MS
     ) {
+      const jumpMs = this.pendingSuperglideJumpMs;
       this.pendingSuperglideJumpMs = 0;
       if (!this.superglideAttemptedThisMantle) {
+        this.lastJumpOnlyMissMs = jumpMs;
         this.recordSuperglideMiss('jump_only', null);
       }
       if (this.isMantling) {
@@ -2671,6 +2901,10 @@ export class AimEngine {
       this.playerVel.z = Math.min(0, this.playerVel.z);
     }
 
+    // Save pre-collision approach velocity for accurate Wall-Bounce deflection & Full/Fatigue check
+    const preWallVelX = this.playerVel.x;
+    const preWallVelZ = this.playerVel.z;
+
     // Resolve solid WorldBox collisions
     const touchedWall = this.resolveBoxCollisions();
 
@@ -2684,9 +2918,15 @@ export class AimEngine {
       this.isGrounded = false;
     }
 
-    // Vertical jump / gravity physics + automatic mantle detection
+    // Vertical jump / gravity physics + automatic mantle / wall-cling detection
     if (!this.isGrounded) {
-      if (touchedWall && touchedWall.box.climbable && this.mantleCooldown <= 0) {
+      let triggeredMantle = false;
+      if (
+        touchedWall &&
+        touchedWall.box.climbable &&
+        this.mantleCooldown <= 0 &&
+        forwardInput > 0
+      ) {
         const dot =
           wishDir.x * -touchedWall.normalX + wishDir.z * -touchedWall.normalZ;
         const feetY = this.jumpOffsetY;
@@ -2702,6 +2942,7 @@ export class AimEngine {
             touchedWall.normalX,
             touchedWall.normalZ
           );
+          triggeredMantle = true;
           this.movementState = 'mantle';
           this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
           this.camera.position.copy(this.playerPos);
@@ -2709,6 +2950,40 @@ export class AimEngine {
           this.camera.rotation.x = this.pitch;
           this.camera.rotation.z = this.cameraRoll;
           return;
+        }
+      }
+
+      if (!triggeredMantle) {
+        const onBounceWall =
+          touchedWall &&
+          touchedWall.box.wallBounceable &&
+          this.wallBounceCooldown <= 0 &&
+          this.jumpOffsetY < touchedWall.box.topY - 0.45;
+
+        if (onBounceWall && touchedWall) {
+          if (!this.isWallClinging) {
+            this.wallApproachVelX = preWallVelX;
+            this.wallApproachVelZ = preWallVelZ;
+            this.wallClingTimer = APEX_WALL_CLING_MAX;
+          }
+          this.isWallClinging = true;
+          this.wallNormalX = touchedWall.normalX;
+          this.wallNormalZ = touchedWall.normalZ;
+          this.wallCoyoteTimer = APEX_WALL_COYOTE_MAX;
+          this.playerVel.y = Math.max(this.playerVel.y, -1.6);
+
+          if (this.wallJumpBufferTimer > 0) {
+            this.executeWallBounce();
+          }
+        } else if (this.isWallClinging) {
+          if (!touchedWall) {
+            this.isWallClinging = false;
+          } else {
+            this.wallClingTimer -= dt;
+            if (this.wallClingTimer <= 0) {
+              this.isWallClinging = false;
+            }
+          }
         }
       }
 
@@ -2720,6 +2995,12 @@ export class AimEngine {
         this.isGrounded = true;
         this.superglideBoostTimer = 0;
         this.superglideCrouchAirTimer = 0;
+        this.isWallClinging = false;
+        this.wallClingTimer = 0;
+        this.wallCoyoteTimer = 0;
+        this.wallBounceBoostTimer = 0;
+        this.wasSlideJumpAir = false;
+        this.wallBouncedThisAir = false;
 
         const landingSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
         // Bunny-Hop execution: jump buffered on landing preserves horizontal speed!
@@ -2760,16 +3041,18 @@ export class AimEngine {
 
     this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
 
-    // Subtle velocity-driven lateral roll for authentic strafe, slide, superglide & tap-strafe feel
+    // Subtle velocity-driven lateral roll for authentic strafe, slide, superglide, wall-cling & tap-strafe feel
     const lateralSpeed = this.playerVel.x * rgt.x + this.playerVel.z * rgt.z;
     const normLat = Math.max(-1, Math.min(1, lateralSpeed / 5.5));
     const targetRoll = this.isSliding
       ? -0.036 * (rightInput === 0 ? Math.sign(normLat || 1) : rightInput)
-      : this.superglideBoostTimer > 0 && !this.isGrounded
-        ? -0.03 * normLat
-        : this.tapStrafeFeedbackTimer > 0 && !this.isGrounded
-          ? -0.028 * normLat
-          : -0.015 * normLat;
+      : this.isWallClinging
+        ? (this.wallNormalX * rgt.x + this.wallNormalZ * rgt.z) * 0.045
+        : this.superglideBoostTimer > 0 && !this.isGrounded
+          ? -0.03 * normLat
+          : this.tapStrafeFeedbackTimer > 0 && !this.isGrounded
+            ? -0.028 * normLat
+            : -0.015 * normLat;
     this.cameraRoll += (targetRoll - this.cameraRoll) * Math.min(1, 14 * dt);
 
     this.movementState = this.isMantling
@@ -2777,9 +3060,13 @@ export class AimEngine {
       : !this.isGrounded
         ? this.superglideBoostTimer > 0
           ? 'superglide'
-          : this.tapStrafeFeedbackTimer > 0
-            ? 'lurch'
-            : 'air'
+          : this.wallBounceBoostTimer > 0
+            ? 'wallbounce'
+            : this.isWallClinging
+              ? 'wallcling'
+              : this.tapStrafeFeedbackTimer > 0
+                ? 'lurch'
+                : 'air'
         : this.isSliding
           ? 'slide'
           : crouching
@@ -3224,6 +3511,7 @@ export class AimEngine {
         lastDeltaMs: this.superglideLastDeltaMs,
         feedbackTimer: this.superglideFeedbackTimer,
       },
+      wallBounces: this.wallBounces,
     });
   }
 }

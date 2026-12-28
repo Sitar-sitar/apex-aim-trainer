@@ -94,6 +94,7 @@ const INITIAL_HUD: LiveHudState = {
     lastDeltaMs: null,
     feedbackTimer: 0,
   },
+  wallBounces: 0,
 };
 
 export const TrainingArena: React.FC<Props> = ({
@@ -216,26 +217,34 @@ export const TrainingArena: React.FC<Props> = ({
   const stateBadgeColor =
     hud.movementState === 'superglide'
       ? 'border-amber-300 bg-gradient-to-r from-amber-500/30 to-[#00f5d4]/30 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.45)]'
-      : hud.movementState === 'mantle'
-        ? 'border-sky-400/80 bg-sky-500/25 text-sky-200'
-        : hud.movementState === 'lurch'
-          ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4] shadow-[0_0_12px_rgba(0,245,212,0.35)]'
-          : hud.movementState === 'slide'
-            ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
-            : hud.movementState === 'crouch'
-              ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-              : hud.movementState === 'air'
-                ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
-                : 'border-slate-700 bg-slate-900/80 text-slate-400';
+      : hud.movementState === 'wallbounce'
+        ? 'border-fuchsia-300 bg-gradient-to-r from-purple-500/35 to-[#00f5d4]/25 text-fuchsia-100 shadow-[0_0_14px_rgba(217,70,239,0.45)]'
+        : hud.movementState === 'wallcling'
+          ? 'border-purple-400/90 bg-purple-500/25 text-purple-200'
+          : hud.movementState === 'mantle'
+            ? 'border-sky-400/80 bg-sky-500/25 text-sky-200'
+            : hud.movementState === 'lurch'
+              ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4] shadow-[0_0_12px_rgba(0,245,212,0.35)]'
+              : hud.movementState === 'slide'
+                ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                : hud.movementState === 'crouch'
+                  ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                  : hud.movementState === 'air'
+                    ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
+                    : 'border-slate-700 bg-slate-900/80 text-slate-400';
 
   const stateLabel =
     hud.movementState === 'superglide'
       ? 'SUPERGLIDE'
-      : hud.movementState === 'mantle'
-        ? 'MANTLE'
-        : hud.movementState === 'lurch'
-          ? 'TAP STRAFE'
-          : hud.movementState;
+      : hud.movementState === 'wallbounce'
+        ? 'WALL BOUNCE'
+        : hud.movementState === 'wallcling'
+          ? 'WALL CLING'
+          : hud.movementState === 'mantle'
+            ? 'MANTLE'
+            : hud.movementState === 'lurch'
+              ? 'TAP STRAFE'
+              : hud.movementState;
 
   const sg = hud.superglide;
   const sgSuccessRate =
@@ -268,12 +277,12 @@ export const TrainingArena: React.FC<Props> = ({
         };
       case 'crouch_late':
         return {
-          text: `しゃがみ遅れ (${sgDeltaLabel})`,
+          text: `しゃがみ遅れ (${sgDeltaLabel} / 30ms以内)`,
           cls: 'border-orange-400/70 bg-orange-500/20 text-orange-200',
         };
       case 'crouch_early':
         return {
-          text: `ジャンプ遅れ (${sgDeltaLabel})`,
+          text: `しゃがみ早すぎ (${sgDeltaLabel}) — Jumpが先！`,
           cls: 'border-orange-400/70 bg-orange-500/20 text-orange-200',
         };
       case 'jump_only':
@@ -370,6 +379,10 @@ export const TrainingArena: React.FC<Props> = ({
               <div className="mt-0.5 flex items-center justify-between gap-3 text-[10px] text-slate-300">
                 <span>STREAK {sg.streak}</span>
                 <span className="text-slate-400">BEST {sg.bestStreak}</span>
+              </div>
+              <div className="mt-1 pt-1 border-t border-slate-800 flex items-center justify-between gap-3 text-[10px] text-fuchsia-300 font-bold">
+                <span>WALL BOUNCE</span>
+                <span>{hud.wallBounces}</span>
               </div>
             </div>
           )}
@@ -542,10 +555,10 @@ export const TrainingArena: React.FC<Props> = ({
               </span>
             </div>
             <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-              {/* Highlighted GLIDE ZONE (76% - 100%) */}
+              {/* Highlighted GLIDE ZONE (89% - 100%) */}
               <div
                 className="absolute top-0 bottom-0 right-0 bg-gradient-to-r from-[#00f5d4]/50 to-amber-400/70 border-l border-[#00f5d4]"
-                style={{ width: '24%' }}
+                style={{ width: '11%' }}
               />
               {/* Current mantle progress fill */}
               <div
@@ -713,7 +726,7 @@ export const TrainingArena: React.FC<Props> = ({
         )}
         {modeId === 'movement_gym' && (
           <div className="text-[10px] text-amber-200/90 bg-[#0b0f18]/80 px-2.5 py-1 rounded border border-amber-500/30">
-            中央: 低/中/高ボックス · 左: ギャップ越え · 右: 柱タップストレイフ · 奥: 連続SG＆ダミー
+            中央: 低/中/高ボックス · 左: ギャップ越え · 右＆奥: 壁ジャンプ＆柱タップストレイフ · ダミー
           </div>
         )}
       </div>
@@ -888,22 +901,37 @@ export const TrainingArena: React.FC<Props> = ({
 
             <div className="mt-2 rounded-lg border border-amber-400/25 bg-amber-500/5 px-3 py-1.5 text-center text-[11px] text-slate-300">
               <strong className="text-amber-300">スーパーグライド手順:</strong>{' '}
-              箱に向かってジャンプしてよじ登り(MANTLE) → 登り切りの頂点で{' '}
+              箱に向かってジャンプしてよじ登り(MANTLE) → 登り切り{' '}
+              <strong className="text-white">89%〜</strong> の頂点で{' '}
               <strong className="text-white">{formatKeyCode(kb.jump)}</strong>{' '}
-              ＋{' '}
+              を先に押し <strong className="text-amber-200">0〜30ms</strong> 以内に{' '}
               <strong className="text-white">
                 {formatKeyCode(kb.crouchHold)}
                 {kb.crouchToggle !== 'None'
                   ? ` / ${formatKeyCode(kb.crouchToggle)}`
                   : ''}
               </strong>{' '}
-              をほぼ同時押し（方向キー{' '}
-              <strong className="text-amber-200">
-                {formatCompactKey(kb.moveForward)}/
-                {formatCompactKey(kb.moveLeft)}/
-                {formatCompactKey(kb.moveRight)}
+              （<strong className="text-[#00f5d4]">0〜14ms=PERFECT</strong> / しゃがみ先押し失敗）
+            </div>
+
+            <div className="mt-2 rounded-lg border border-fuchsia-400/25 bg-fuchsia-500/5 px-3 py-1.5 text-center text-[11px] text-slate-300">
+              <strong className="text-fuchsia-300">壁ジャンプ手順:</strong>{' '}
+              紫ラインの壁（または箱側面）へスライディング／走行ジャンプ →{' '}
+              <strong className="text-white">
+                {formatCompactKey(kb.moveForward)}
               </strong>{' '}
-              で前後左右へ発射！）
+              を離して壁接触 →{' '}
+              <strong className="text-white">
+                {formatKeyCode(kb.jump)}
+                {kb.jumpAlt !== 'None' ? ` / ${formatKeyCode(kb.jumpAlt)}` : ''}
+              </strong>{' '}
+              で跳ね返り（直後に{' '}
+              <strong className="text-[#00f5d4]">
+                {kb.tapStrafe !== 'None'
+                  ? formatKeyCode(kb.tapStrafe)
+                  : `${formatCompactKey(kb.moveForward)} 連打`}
+              </strong>{' '}
+              でタップストレイフ連携！）
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">

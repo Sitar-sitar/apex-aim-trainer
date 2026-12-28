@@ -35,8 +35,8 @@
           "description": "Whether Apex recoil smoothing was enabled"
         },
         "score": {
-          "type": "number",
-          "description": "Composite training score"
+          "type": "integer",
+          "description": "Composite training score (0-1000000)"
         },
         "accuracy": {
           "type": "number",
@@ -48,51 +48,51 @@
         },
         "dps": {
           "type": "number",
-          "description": "Average damage per second"
+          "description": "Average damage per second (0-10000)"
         },
         "avgTtkMs": {
-          "type": "number",
-          "description": "Average time to kill in milliseconds"
+          "type": "integer",
+          "description": "Average time to kill in milliseconds (0-60000)"
         },
         "kills": {
-          "type": "number",
-          "description": "Total target eliminations"
+          "type": "integer",
+          "description": "Total target eliminations (0-1000)"
         },
         "oneClips": {
-          "type": "number",
-          "description": "Targets eliminated in a single magazine"
+          "type": "integer",
+          "description": "Targets eliminated in a single magazine (0-1000, <= kills)"
         },
         "oneClipRate": {
           "type": "number",
           "description": "Percentage of kills completed in one clip (0-100)"
         },
         "shotsFired": {
-          "type": "number",
-          "description": "Total shots or pellets fired"
+          "type": "integer",
+          "description": "Total shots or pellets fired (0-100000)"
         },
         "shotsHit": {
-          "type": "number",
-          "description": "Total shots or pellets landed"
+          "type": "integer",
+          "description": "Total shots or pellets landed (0-100000, <= shotsFired)"
         },
         "headshots": {
-          "type": "number",
-          "description": "Total headshots landed"
+          "type": "integer",
+          "description": "Total headshots landed (0-100000, <= shotsHit)"
         },
         "totalDamage": {
-          "type": "number",
-          "description": "Total damage dealt during the session"
+          "type": "integer",
+          "description": "Total damage dealt during the session (0-1000000)"
         },
         "durationSec": {
-          "type": "number",
-          "description": "Session duration in seconds"
+          "type": "integer",
+          "description": "Session duration in seconds (1-3600)"
         },
         "smoothingActivePct": {
           "type": "number",
           "description": "Percentage of shots where recoil smoothing was active (0-100)"
         },
         "createdAt": {
-          "type": "string",
-          "description": "Server timestamp of session completion"
+          "type": "timestamp",
+          "description": "Firestore server timestamp of session completion (== request.time)"
         }
       },
       "required": [
@@ -121,7 +121,7 @@
     },
     "UserSettings": {
       "title": "User Settings",
-      "description": "Saved Apex Legends MnK sensitivity, FOV, crosshair, crouch, and gameplay preferences",
+      "description": "Saved Apex Legends MnK sensitivity, FOV, crosshair, keybinds, and gameplay preferences",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -138,11 +138,11 @@
           "description": "ADS sensitivity multiplier"
         },
         "mouseDpi": {
-          "type": "number",
-          "description": "Mouse DPI used for cm/360 calculation"
+          "type": "integer",
+          "description": "Mouse DPI used for cm/360 calculation (100-25600)"
         },
         "fov": {
-          "type": "number",
+          "type": "integer",
           "description": "Apex 4:3 horizontal FOV (70-110)"
         },
         "adsMode": {
@@ -152,7 +152,116 @@
         },
         "keybinds": {
           "type": "object",
-          "description": "13-action MnK keybinding map (moveForward, tapStrafe, moveBackward, moveLeft, moveRight, jump, jumpAlt, crouchHold, crouchToggle, reload, weaponNext, weaponPrev, clearWall)"
+          "description": "13-action MnK keybinding map (forbids Escape/Mouse0/Mouse2; disallows WheelUp/WheelDown when allowWheel=false; disallows None when required)",
+          "additionalProperties": false,
+          "properties": {
+            "moveForward": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Required; no None; no WheelUp/WheelDown; no Escape/Mouse0/Mouse2"
+            },
+            "tapStrafe": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Optional (None allowed); WheelUp/WheelDown allowed; no Escape/Mouse0/Mouse2"
+            },
+            "moveBackward": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Required; no None; no WheelUp/WheelDown; no Escape/Mouse0/Mouse2"
+            },
+            "moveLeft": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Required; no None; no WheelUp/WheelDown; no Escape/Mouse0/Mouse2"
+            },
+            "moveRight": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Required; no None; no WheelUp/WheelDown; no Escape/Mouse0/Mouse2"
+            },
+            "jump": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Required; no None; WheelUp/WheelDown allowed; no Escape/Mouse0/Mouse2"
+            },
+            "jumpAlt": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Optional (None allowed); WheelUp/WheelDown allowed; no Escape/Mouse0/Mouse2"
+            },
+            "crouchHold": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Required; no None; no WheelUp/WheelDown; no Escape/Mouse0/Mouse2"
+            },
+            "crouchToggle": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Optional (None allowed); no WheelUp/WheelDown; no Escape/Mouse0/Mouse2"
+            },
+            "reload": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Required; no None; no WheelUp/WheelDown; no Escape/Mouse0/Mouse2"
+            },
+            "weaponNext": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Optional (None allowed); WheelUp/WheelDown allowed; no Escape/Mouse0/Mouse2"
+            },
+            "weaponPrev": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Optional (None allowed); WheelUp/WheelDown allowed; no Escape/Mouse0/Mouse2"
+            },
+            "clearWall": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 24,
+              "pattern": "^[A-Za-z0-9]{1,24}$",
+              "description": "Optional (None allowed); no WheelUp/WheelDown; no Escape/Mouse0/Mouse2"
+            }
+          },
+          "required": [
+            "moveForward",
+            "tapStrafe",
+            "moveBackward",
+            "moveLeft",
+            "moveRight",
+            "jump",
+            "jumpAlt",
+            "crouchHold",
+            "crouchToggle",
+            "reload",
+            "weaponNext",
+            "weaponPrev",
+            "clearWall"
+          ]
         },
         "recoilEnabled": {
           "type": "boolean",
@@ -181,21 +290,22 @@
         },
         "crosshairColor": {
           "type": "string",
-          "description": "Crosshair hex color",
-          "maxLength": 16,
+          "description": "Crosshair hex color (#RRGGBB)",
+          "minLength": 7,
+          "maxLength": 7,
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "crosshairSize": {
-          "type": "number",
-          "description": "Crosshair line length in pixels"
+          "type": "integer",
+          "description": "Crosshair line length in pixels (2-24)"
         },
         "crosshairThickness": {
-          "type": "number",
-          "description": "Crosshair line thickness in pixels"
+          "type": "integer",
+          "description": "Crosshair line thickness in pixels (1-6)"
         },
         "crosshairGap": {
-          "type": "number",
-          "description": "Crosshair center gap in pixels"
+          "type": "integer",
+          "description": "Crosshair center gap in pixels (0-20)"
         },
         "crosshairDot": {
           "type": "boolean",
@@ -206,8 +316,8 @@
           "description": "Expand crosshair dynamically during hipfire and movement"
         },
         "updatedAt": {
-          "type": "string",
-          "description": "Server timestamp of last settings update"
+          "type": "timestamp",
+          "description": "Firestore server timestamp of last settings update (== request.time)"
         }
       },
       "required": [
@@ -280,11 +390,11 @@
           "pattern": "^(cone|star|horizontal)$"
         },
         "rpm": {
-          "type": "number",
+          "type": "integer",
           "description": "Rounds per minute (30-1800)"
         },
         "magSize": {
-          "type": "number",
+          "type": "integer",
           "description": "Magazine capacity (1-60)"
         },
         "reloadSec": {
@@ -292,24 +402,24 @@
           "description": "Reload duration in seconds (0.3-6.0)"
         },
         "bodyDamage": {
-          "type": "number",
+          "type": "integer",
           "description": "Body hit damage per pellet (1-200)"
         },
         "headDamage": {
-          "type": "number",
-          "description": "Head hit damage per pellet (1-400)"
+          "type": "integer",
+          "description": "Head hit damage per pellet (1-400, >= bodyDamage)"
         },
         "pellets": {
-          "type": "number",
+          "type": "integer",
           "description": "Number of projectiles per shot (1-16)"
         },
         "burstCount": {
-          "type": "number",
+          "type": "integer",
           "description": "Rounds per burst (1-6)"
         },
         "burstDelaySec": {
           "type": "number",
-          "description": "Pause between bursts in seconds (0-1.5)"
+          "description": "Pause between bursts in seconds (0-1.5; 0 when burstCount == 1)"
         },
         "hasRampUp": {
           "type": "boolean",
@@ -346,11 +456,11 @@
         },
         "smoothingMinDegPerSec": {
           "type": "number",
-          "description": "Yaw angular speed threshold to start recoil smoothing"
+          "description": "Yaw angular speed threshold to start recoil smoothing (0.5-25)"
         },
         "smoothingFullDegPerSec": {
           "type": "number",
-          "description": "Yaw angular speed for maximum recoil smoothing"
+          "description": "Yaw angular speed for maximum recoil smoothing (>= min + 0.5, max 40)"
         },
         "smoothingMaxReduction": {
           "type": "number",
@@ -358,13 +468,14 @@
         },
         "accentColor": {
           "type": "string",
-          "description": "Weapon accent hex color",
-          "maxLength": 16,
+          "description": "Weapon accent hex color (#RRGGBB)",
+          "minLength": 7,
+          "maxLength": 7,
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
         "updatedAt": {
-          "type": "string",
-          "description": "Server timestamp of last weapon update"
+          "type": "timestamp",
+          "description": "Firestore server timestamp of last weapon update (== request.time)"
         }
       },
       "required": [
