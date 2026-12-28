@@ -14,6 +14,7 @@ import type {
   ModeId,
   MovementState,
   SessionResult,
+  SuperglideFeedbackStatus,
   UserSettings,
   WeaponDefinition,
   WeaponId,
@@ -24,6 +25,7 @@ const DEG2RAD = Math.PI / 180;
 const STAND_EYE_HEIGHT = 1.65;
 const CROUCH_EYE_HEIGHT = 0.94;
 const SLIDE_EYE_HEIGHT = 0.82;
+const PLAYER_RADIUS = 0.38;
 
 // Apex Legends / Source Engine movement constants (scaled ~40 HU = 1m)
 const APEX_COMBAT_STRAFE_SPEED = 4.45; // ~173 HU/s weapon-out strafe
@@ -35,11 +37,30 @@ const APEX_STOP_SPEED = 2.15;
 const APEX_GROUND_ACCEL = 9.5;
 const APEX_AIR_WISH_CAP = 1.2; // crisp Source air-strafe cap
 const APEX_AIR_ACCEL = 105.0; // smooth Source air-strafe curve
+const APEX_AIR_MAX_HORIZ_SPEED = 14.5; // allow 13.4 m/s superglide + tap-strafe without throttling
 const APEX_JUMP_VEL = 7.15; // ~0.76s Apex jump airtime
 const APEX_SLIDE_JUMP_VEL = 7.55; // ~0.80s slide-jump airtime
 const APEX_GRAVITY = 18.8;
 const APEX_LURCH_WINDOW = 0.5; // post-jump tap-strafe & lurch window
 const APEX_BHOP_BUFFER = 0.14; // landing jump buffer for b-hop
+
+// Superglide & mantle constants
+const APEX_SUPERGLIDE_SPEED_PERFECT = 13.4;
+const APEX_SUPERGLIDE_SPEED_GOOD = 12.6;
+const APEX_SUPERGLIDE_JUMP_VEL = 5.15;
+const APEX_MANTLE_WINDOW_START = 0.76;
+const APEX_POST_MANTLE_WINDOW = 0.095;
+const APEX_POST_MANTLE_LATE = 0.24;
+
+interface WorldBox {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  topY: number;
+  climbable: boolean;
+}
 
 type TargetBehavior =
   | 'close_strafe'
@@ -144,6 +165,34 @@ export class AimEngine {
   private crouchBlend = 0;
   private movementState: MovementState = 'stand';
   private activeInputs = new Set<string>();
+
+  // Climbable world geometry & Superglide / Mantle state
+  private worldBoxes: WorldBox[] = [];
+  private boxMeshes: THREE.Mesh[] = [];
+  private isMantling = false;
+  private mantleBox: WorldBox | null = null;
+  private mantleStartPos = new THREE.Vector3();
+  private mantleEndPos = new THREE.Vector3();
+  private mantleElapsed = 0;
+  private mantleDuration = 0.35;
+  private mantleCooldown = 0;
+  private postMantleGlideTimer = 0;
+  private postMantleLateTimer = 0;
+  private lastJumpPressMs = 0;
+  private lastCrouchPressMs = 0;
+  private pendingSuperglideJumpMs = 0;
+  private pendingSuperglideCrouchMs = 0;
+  private superglideAttemptedThisMantle = false;
+  private superglideBoostTimer = 0;
+  private superglideFovKick = 0;
+  private superglideCrouchAirTimer = 0;
+  private superglideAttempts = 0;
+  private superglideSuccesses = 0;
+  private superglideStreak = 0;
+  private superglideBestStreak = 0;
+  private superglideLastStatus: SuperglideFeedbackStatus = 'none';
+  private superglideLastDeltaMs: number | null = null;
+  private superglideFeedbackTimer = 0;
 
   // Weapon, burst & Nemesis ramp-up state
   private ammo = 27;
@@ -265,6 +314,7 @@ export class AimEngine {
 
     const vFov = apexFovToVerticalDeg(this.settings.fov);
     const aspect = container.clientWidth / Math.max(1, container.clientHeight);
+    this.playerPos.copy(this.getSpawnPos());
     this.camera = new THREE.PerspectiveCamera(vFov, aspect, 0.08, 120);
     this.camera.rotation.order = 'YXZ';
     this.camera.position.copy(this.playerPos);
@@ -430,7 +480,7 @@ export class AimEngine {
     this.burstQueued = false;
     this.nemesisCharge = 0;
     this.recoilShotIndex = 0;
-    this.playerPos.set(0, STAND_EYE_HEIGHT, 7);
+    this.playerPos.copy(this.getSpawnPos());
     this.playerVel.set(0, 0, 0);
     this.jumpOffsetY = 0;
     this.isGrounded = true;
@@ -444,6 +494,27 @@ export class AimEngine {
     this.tapStrafeFeedbackTimer = 0;
     this.lastYawDelta = 0;
     this.lastDirPress = null;
+    this.isMantling = false;
+    this.mantleBox = null;
+    this.mantleElapsed = 0;
+    this.mantleCooldown = 0;
+    this.postMantleGlideTimer = 0;
+    this.postMantleLateTimer = 0;
+    this.lastJumpPressMs = 0;
+    this.lastCrouchPressMs = 0;
+    this.pendingSuperglideJumpMs = 0;
+    this.pendingSuperglideCrouchMs = 0;
+    this.superglideAttemptedThisMantle = false;
+    this.superglideBoostTimer = 0;
+    this.superglideFovKick = 0;
+    this.superglideCrouchAirTimer = 0;
+    this.superglideAttempts = 0;
+    this.superglideSuccesses = 0;
+    this.superglideStreak = 0;
+    this.superglideBestStreak = 0;
+    this.superglideLastStatus = 'none';
+    this.superglideLastDeltaMs = null;
+    this.superglideFeedbackTimer = 0;
     this.currentEyeHeight = STAND_EYE_HEIGHT;
     this.crouchBlend = 0;
     this.cameraRoll = 0;
@@ -454,6 +525,20 @@ export class AimEngine {
     this.clearTargets();
     this.spawnModeTargets();
     this.emitHud();
+  }
+
+  private getSpawnPos(): THREE.Vector3 {
+    if (this.modeId === 'movement_gym') {
+      return new THREE.Vector3(0, STAND_EYE_HEIGHT, 11.5);
+    }
+    return new THREE.Vector3(0, STAND_EYE_HEIGHT, 7);
+  }
+
+  private getArenaBounds() {
+    if (this.modeId === 'movement_gym') {
+      return { minX: -19.5, maxX: 19.5, minZ: -19.5, maxZ: 15.5 };
+    }
+    return { minX: -10.5, maxX: 10.5, minZ: -1.0, maxZ: 11.5 };
   }
 
   public dispose() {
@@ -551,31 +636,93 @@ export class AimEngine {
     upperAccent.position.set(0, 5.2, -35.4);
     this.scene.add(upperAccent);
 
-    const pillarMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.75,
-      metalness: 0.2,
-    });
-    [-11.8, 11.8].forEach((px) => {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.25, 1.1), pillarMat);
-      box.position.set(px, 0.625, 5.2);
-      this.scene.add(box);
-    });
+    if (this.modeId !== 'movement_gym') {
+      const pillarMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.75,
+        metalness: 0.2,
+      });
+      [-11.8, 11.8].forEach((px) => {
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(1.1, 1.25, 1.1),
+          pillarMat
+        );
+        box.position.set(px, 0.625, 5.2);
+        this.scene.add(box);
+      });
 
-    const boxEdgeMat = new THREE.MeshBasicMaterial({
-      color: 0x00f5d4,
-      transparent: true,
-      opacity: 0.35,
-    });
-    const frontEdge = new THREE.Mesh(
-      new THREE.PlaneGeometry(22, 0.08),
-      boxEdgeMat
-    );
-    frontEdge.rotation.x = -Math.PI / 2;
-    frontEdge.position.set(0, 0.025, -1.5);
-    this.scene.add(frontEdge);
+      const boxEdgeMat = new THREE.MeshBasicMaterial({
+        color: 0x00f5d4,
+        transparent: true,
+        opacity: 0.35,
+      });
+      const frontEdge = new THREE.Mesh(
+        new THREE.PlaneGeometry(22, 0.08),
+        boxEdgeMat
+      );
+      frontEdge.rotation.x = -Math.PI / 2;
+      frontEdge.position.set(0, 0.025, -1.5);
+      this.scene.add(frontEdge);
+    }
+
+    if (this.modeId === 'movement_gym') {
+      // 1. Central 3-height Superglide practice line (z = 4.5)
+      this.addClimbableBox('sg_low', -5.0, 4.5, 3.0, 1.1, 2.4, 0x00f5d4, true);
+      this.addClimbableBox('sg_mid', 0.0, 4.5, 3.0, 1.55, 2.4, 0xf59e0b, true);
+      this.addClimbableBox('sg_high', 5.0, 4.5, 3.0, 2.15, 2.4, 0xf43f5e, true);
+
+      // Floor distance markers behind the 3-height boxes (5m, 10m, 15m from rear edge z = 3.3)
+      [
+        { z: -1.7, color: 0x00f5d4 },
+        { z: -6.7, color: 0xf59e0b },
+        { z: -11.7, color: 0xf43f5e },
+      ].forEach((m) => {
+        const line = new THREE.Mesh(
+          new THREE.PlaneGeometry(15.0, 0.14),
+          new THREE.MeshBasicMaterial({
+            color: m.color,
+            transparent: true,
+            opacity: 0.55,
+          })
+        );
+        line.rotation.x = -Math.PI / 2;
+        line.position.set(0, 0.028, m.z);
+        this.scene.add(line);
+      });
+
+      // 2. Left Superglide Gap-Jump Course (x = -13.0, 4.4m clear gap / 5.7m from mantle point)
+      this.addClimbableBox('gap_step', -13.0, 7.6, 2.6, 0.85, 1.8, 0x38bdf8, true);
+      this.addClimbableBox('gap_takeoff', -13.0, 4.2, 4.0, 1.5, 1.6, 0x00f5d4, true);
+      this.addClimbableBox('gap_landing', -13.0, -2.8, 4.5, 1.45, 3.6, 0x22c55e, true);
+
+      const gapCaution = new THREE.Mesh(
+        new THREE.PlaneGeometry(4.2, 4.3),
+        new THREE.MeshBasicMaterial({
+          color: 0xf43f5e,
+          transparent: true,
+          opacity: 0.22,
+          side: THREE.DoubleSide,
+        })
+      );
+      gapCaution.rotation.x = -Math.PI / 2;
+      gapCaution.position.set(-13.0, 0.03, 1.2);
+      this.scene.add(gapCaution);
+
+      // 3. Right Tap-Strafe Pillar Course (x = 12.0)
+      this.addClimbableBox('ts_launch', 12.0, 6.8, 2.8, 1.45, 2.2, 0x00f5d4, true);
+      this.addClimbableBox('ts_pillar_1', 12.0, 1.0, 2.0, 3.6, 2.0, 0xa855f7, false);
+      this.addClimbableBox('ts_pillar_2', 12.0, -6.0, 2.0, 3.6, 2.0, 0xa855f7, false);
+
+      // 4. Back Chain-Superglide Crates
+      this.addClimbableBox('chain_left', -4.5, -8.5, 2.8, 1.25, 2.2, 0x38bdf8, true);
+      this.addClimbableBox('chain_mid', 0.5, -12.2, 2.8, 1.55, 2.2, 0xf59e0b, true);
+      this.addClimbableBox('chain_right', 5.5, -8.5, 2.8, 1.25, 2.2, 0x38bdf8, true);
+    }
 
     if (this.modeId === 'firing_range') {
+      // Unobtrusive climbable crate on the right edge for quick Superglide warmups
+      this.addClimbableBox('fr_sg_crate', 7.4, 4.6, 2.2, 1.25, 2.0, 0xf59e0b, true);
+
       const rwGeo = new THREE.BoxGeometry(0.4, 5.6, 8.5);
       const rwMat = new THREE.MeshStandardMaterial({
         color: 0x222c3c,
@@ -632,6 +779,75 @@ export class AimEngine {
       this.liftBeamMesh.position.set(0, 4.1, -13);
       this.scene.add(this.liftBeamMesh);
     }
+  }
+
+  private addClimbableBox(
+    id: string,
+    cx: number,
+    cz: number,
+    width: number,
+    height: number,
+    depth: number,
+    trimHex: number,
+    climbable = true
+  ) {
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: climbable ? 0x1e293b : 0x162032,
+      roughness: 0.78,
+      metalness: 0.22,
+    });
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(width, height, depth),
+      bodyMat
+    );
+    mesh.position.set(cx, height / 2, cz);
+    mesh.userData = { isWorldBox: true, boxId: id };
+    this.scene.add(mesh);
+    this.boxMeshes.push(mesh);
+
+    // Subtle top pad + bright glowing perimeter ledge trim for instant readability
+    const topPad = new THREE.Mesh(
+      new THREE.PlaneGeometry(width - 0.14, depth - 0.14),
+      new THREE.MeshBasicMaterial({
+        color: trimHex,
+        transparent: true,
+        opacity: climbable ? 0.12 : 0.06,
+      })
+    );
+    topPad.rotation.x = -Math.PI / 2;
+    topPad.position.set(cx, height + 0.012, cz);
+    this.scene.add(topPad);
+
+    const trimMat = new THREE.MeshBasicMaterial({
+      color: trimHex,
+      transparent: true,
+      opacity: climbable ? 0.9 : 0.55,
+    });
+    const t = 0.075;
+    const edgeY = height + 0.016;
+    const north = new THREE.Mesh(new THREE.PlaneGeometry(width, t), trimMat);
+    north.rotation.x = -Math.PI / 2;
+    north.position.set(cx, edgeY, cz - depth / 2 + t / 2);
+    const south = new THREE.Mesh(new THREE.PlaneGeometry(width, t), trimMat);
+    south.rotation.x = -Math.PI / 2;
+    south.position.set(cx, edgeY, cz + depth / 2 - t / 2);
+    const west = new THREE.Mesh(new THREE.PlaneGeometry(t, depth), trimMat);
+    west.rotation.x = -Math.PI / 2;
+    west.position.set(cx - width / 2 + t / 2, edgeY, cz);
+    const east = new THREE.Mesh(new THREE.PlaneGeometry(t, depth), trimMat);
+    east.rotation.x = -Math.PI / 2;
+    east.position.set(cx + width / 2 - t / 2, edgeY, cz);
+    this.scene.add(north, south, west, east);
+
+    this.worldBoxes.push({
+      id,
+      minX: cx - width / 2,
+      maxX: cx + width / 2,
+      minZ: cz - depth / 2,
+      maxZ: cz + depth / 2,
+      topY: height,
+      climbable,
+    });
   }
 
   private buildViewmodel(weapon: WeaponDefinition) {
@@ -756,6 +972,9 @@ export class AimEngine {
       this.createTarget('flick_switch', 7.5, -11.0);
     } else if (this.modeId === 'aerial_arc') {
       this.createTarget('aerial_arc', 0, -13.0);
+    } else if (this.modeId === 'movement_gym') {
+      this.createTarget('close_strafe', 0, -16.8);
+      this.createTarget('static', 16.0, -2.5);
     } else {
       this.createTarget('close_strafe', -3.5, -5.0);
       this.createTarget('mid_tracking', 1.5, -19.5);
@@ -928,9 +1147,15 @@ export class AimEngine {
     t.armorMat.emissiveIntensity = 0.28;
 
     if (t.behavior === 'close_strafe') {
-      const z = -4.5 - Math.random() * 2.5;
-      t.pos.set((Math.random() - 0.5) * 8, 0, z);
-      t.baseZ = z;
+      if (this.modeId === 'movement_gym') {
+        const z = -16.2 - Math.random() * 1.6;
+        t.pos.set((Math.random() - 0.5) * 10, 0, z);
+        t.baseZ = z;
+      } else {
+        const z = -4.5 - Math.random() * 2.5;
+        t.pos.set((Math.random() - 0.5) * 8, 0, z);
+        t.baseZ = z;
+      }
       t.vel.set(0, 0, 0);
       t.strafeDir = Math.random() < 0.5 ? -1 : 1;
       t.dirTimer = 0.4 + Math.random() * 0.55;
@@ -989,7 +1214,10 @@ export class AimEngine {
     const baseV = apexFovToVerticalDeg(this.settings.fov);
     const zoom = this.getActiveWeapon().adsZoom;
     const adsV = baseV / zoom;
-    this.camera.fov = baseV + (adsV - baseV) * this.adsBlend;
+    this.camera.fov =
+      baseV +
+      (adsV - baseV) * this.adsBlend +
+      this.superglideFovKick * (1 - this.adsBlend);
     this.camera.updateProjectionMatrix();
   }
 
@@ -1139,6 +1367,259 @@ export class AimEngine {
     return applied;
   }
 
+  // --- WorldBox Support, Collision, Mantle & Superglide ---
+  private getSupportHeight(x: number, z: number, feetY: number): number {
+    let supportY = 0;
+    for (const box of this.worldBoxes) {
+      if (
+        x + PLAYER_RADIUS > box.minX &&
+        x - PLAYER_RADIUS < box.maxX &&
+        z + PLAYER_RADIUS > box.minZ &&
+        z - PLAYER_RADIUS < box.maxZ &&
+        feetY >= box.topY - 0.18
+      ) {
+        if (box.topY > supportY) supportY = box.topY;
+      }
+    }
+    return supportY;
+  }
+
+  private resolveBoxCollisions(): {
+    box: WorldBox;
+    normalX: number;
+    normalZ: number;
+  } | null {
+    let touchedWall: {
+      box: WorldBox;
+      normalX: number;
+      normalZ: number;
+    } | null = null;
+
+    for (const box of this.worldBoxes) {
+      if (this.jumpOffsetY >= box.topY - 0.16) continue;
+
+      const overlapLeft = this.playerPos.x + PLAYER_RADIUS - box.minX;
+      const overlapRight = box.maxX - (this.playerPos.x - PLAYER_RADIUS);
+      const overlapFront = this.playerPos.z + PLAYER_RADIUS - box.minZ;
+      const overlapBack = box.maxZ - (this.playerPos.z - PLAYER_RADIUS);
+
+      if (
+        overlapLeft > 0 &&
+        overlapRight > 0 &&
+        overlapFront > 0 &&
+        overlapBack > 0
+      ) {
+        const minOverlap = Math.min(
+          overlapLeft,
+          overlapRight,
+          overlapFront,
+          overlapBack
+        );
+        let nx = 0;
+        let nz = 0;
+        if (minOverlap === overlapLeft) {
+          this.playerPos.x = box.minX - PLAYER_RADIUS;
+          this.playerVel.x = Math.min(0, this.playerVel.x);
+          nx = -1;
+        } else if (minOverlap === overlapRight) {
+          this.playerPos.x = box.maxX + PLAYER_RADIUS;
+          this.playerVel.x = Math.max(0, this.playerVel.x);
+          nx = 1;
+        } else if (minOverlap === overlapFront) {
+          this.playerPos.z = box.minZ - PLAYER_RADIUS;
+          this.playerVel.z = Math.min(0, this.playerVel.z);
+          nz = -1;
+        } else {
+          this.playerPos.z = box.maxZ + PLAYER_RADIUS;
+          this.playerVel.z = Math.max(0, this.playerVel.z);
+          nz = 1;
+        }
+        if (!touchedWall || box.climbable) {
+          touchedWall = { box, normalX: nx, normalZ: nz };
+        }
+      }
+    }
+    return touchedWall;
+  }
+
+  private startMantle(box: WorldBox, normalX: number, normalZ: number) {
+    this.isMantling = true;
+    this.mantleBox = box;
+    this.mantleStartPos.set(
+      this.playerPos.x,
+      this.jumpOffsetY,
+      this.playerPos.z
+    );
+
+    const rawEndX = this.playerPos.x - normalX * (PLAYER_RADIUS + 0.26);
+    const rawEndZ = this.playerPos.z - normalZ * (PLAYER_RADIUS + 0.26);
+    const endX = Math.max(box.minX + 0.18, Math.min(box.maxX - 0.18, rawEndX));
+    const endZ = Math.max(box.minZ + 0.18, Math.min(box.maxZ - 0.18, rawEndZ));
+    this.mantleEndPos.set(endX, box.topY, endZ);
+
+    const climbHeight = Math.max(0.1, box.topY - this.jumpOffsetY);
+    this.mantleDuration = Math.max(0.24, Math.min(0.62, 0.18 + climbHeight * 0.21));
+    this.mantleElapsed = 0;
+
+    // Reset input chord timers so the jump that started climbing never triggers false early superglide
+    this.lastJumpPressMs = 0;
+    this.lastCrouchPressMs = 0;
+    this.pendingSuperglideJumpMs = 0;
+    this.pendingSuperglideCrouchMs = 0;
+    this.superglideAttemptedThisMantle = false;
+    this.postMantleGlideTimer = 0;
+    this.postMantleLateTimer = 0;
+
+    this.isSliding = false;
+    this.isCrouchToggled = false;
+    this.playerVel.set(0, 0, 0);
+    this.sound.playMantle();
+  }
+
+  private isInSuperglideWindow(): boolean {
+    const inLateMantle =
+      this.isMantling &&
+      this.mantleDuration > 0 &&
+      this.mantleElapsed / this.mantleDuration >= APEX_MANTLE_WINDOW_START;
+    return inLateMantle || this.postMantleGlideTimer > 0;
+  }
+
+  private isMantleEarlyZone(): boolean {
+    if (!this.isMantling || this.mantleDuration <= 0) return false;
+    const progress = this.mantleElapsed / this.mantleDuration;
+    return progress >= 0.32 && progress < APEX_MANTLE_WINDOW_START;
+  }
+
+  private recordSuperglideMiss(
+    status: Exclude<SuperglideFeedbackStatus, 'none' | 'perfect' | 'good'>,
+    deltaMs: number | null
+  ) {
+    this.superglideAttempts++;
+    this.superglideStreak = 0;
+    this.superglideAttemptedThisMantle = true;
+    this.superglideLastStatus = status;
+    this.superglideLastDeltaMs = deltaMs;
+    this.superglideFeedbackTimer = 1.9;
+  }
+
+  private executeSuperglide(deltaMs: number) {
+    const isPerfect = deltaMs >= -5 && deltaMs <= 25;
+    const kb = this.settings.keybinds;
+
+    // Snap cleanly onto top lip so player clears the ledge in ANY launch direction (W/A/S/D)
+    if (this.isMantling) {
+      this.playerPos.x = this.mantleEndPos.x;
+      this.playerPos.z = this.mantleEndPos.z;
+    }
+    this.jumpOffsetY = Math.max(
+      this.jumpOffsetY,
+      (this.mantleBox?.topY ?? this.jumpOffsetY) + 0.05
+    );
+
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    let forwardInput = 0;
+    let rightInput = 0;
+    if (this.activeInputs.has(kb.moveForward)) forwardInput += 1;
+    if (this.activeInputs.has(kb.moveBackward)) forwardInput -= 1;
+    if (this.activeInputs.has(kb.moveRight)) rightInput += 1;
+    if (this.activeInputs.has(kb.moveLeft)) rightInput -= 1;
+
+    const launchDir = new THREE.Vector3();
+    if (forwardInput !== 0 || rightInput !== 0) {
+      launchDir
+        .addScaledVector(fwd, forwardInput)
+        .addScaledVector(rgt, rightInput)
+        .normalize();
+    } else {
+      launchDir.copy(fwd);
+    }
+
+    const speed = isPerfect
+      ? APEX_SUPERGLIDE_SPEED_PERFECT
+      : APEX_SUPERGLIDE_SPEED_GOOD;
+    this.playerVel.x = launchDir.x * speed;
+    this.playerVel.z = launchDir.z * speed;
+    this.playerVel.y = APEX_SUPERGLIDE_JUMP_VEL;
+
+    this.isMantling = false;
+    this.mantleBox = null;
+    this.postMantleGlideTimer = 0;
+    this.postMantleLateTimer = 0;
+    this.isGrounded = false;
+    this.isSliding = false;
+    this.isCrouchToggled = false;
+    this.lurchElapsed = 0; // allows immediate Superglide -> Tap-Strafe chaining!
+    this.mantleCooldown = 0.28;
+    this.superglideBoostTimer = 0.65;
+    this.superglideFovKick = isPerfect ? 7.5 : 5.5;
+    this.superglideCrouchAirTimer = 0.45;
+    this.superglideAttemptedThisMantle = true;
+
+    const roundedDelta = Math.round(deltaMs);
+    this.superglideAttempts++;
+    this.superglideSuccesses++;
+    this.superglideStreak++;
+    if (this.superglideStreak > this.superglideBestStreak) {
+      this.superglideBestStreak = this.superglideStreak;
+    }
+    this.superglideLastStatus = isPerfect ? 'perfect' : 'good';
+    this.superglideLastDeltaMs = roundedDelta;
+    this.superglideFeedbackTimer = 1.9;
+
+    const sign = roundedDelta >= 0 ? `+${roundedDelta}` : `${roundedDelta}`;
+    this.sound.playSuperglide(isPerfect);
+    this.showBanner(
+      isPerfect
+        ? `PERFECT SUPERGLIDE! (${sign}ms)`
+        : `SUPERGLIDE! (${sign}ms)`,
+      'oneclip'
+    );
+  }
+
+  private handleSuperglideCrouchInput(isHold: boolean): boolean {
+    const nowMs = performance.now();
+    if (
+      this.pendingSuperglideJumpMs > 0 &&
+      !this.superglideAttemptedThisMantle &&
+      nowMs - this.pendingSuperglideJumpMs <= 65
+    ) {
+      const deltaMs = nowMs - this.pendingSuperglideJumpMs;
+      this.pendingSuperglideJumpMs = 0;
+      this.lastCrouchPressMs = nowMs;
+      this.executeSuperglide(deltaMs);
+      if (isHold) this.isCrouchHoldActive = true;
+      return true;
+    }
+    this.lastCrouchPressMs = nowMs;
+    if (this.isInSuperglideWindow() && !this.superglideAttemptedThisMantle) {
+      this.pendingSuperglideCrouchMs = nowMs;
+      if (isHold) this.isCrouchHoldActive = true;
+      return true;
+    }
+    if (this.isMantleEarlyZone() && !this.superglideAttemptedThisMantle) {
+      if (this.lastJumpPressMs > 0 && nowMs - this.lastJumpPressMs <= 65) {
+        this.recordSuperglideMiss('early', null);
+      }
+      if (isHold) this.isCrouchHoldActive = true;
+      return true;
+    }
+    if (this.postMantleLateTimer > 0 && !this.superglideAttemptedThisMantle) {
+      if (this.lastJumpPressMs > 0 && nowMs - this.lastJumpPressMs <= 65) {
+        this.recordSuperglideMiss('late', null);
+      } else if (
+        this.lastJumpPressMs > 0 &&
+        nowMs - this.lastJumpPressMs <= 165
+      ) {
+        this.recordSuperglideMiss(
+          'crouch_late',
+          Math.round(nowMs - this.lastJumpPressMs)
+        );
+      }
+    }
+    return false;
+  }
+
   private handleInputPress(
     code: string,
     isRepeat: boolean,
@@ -1168,22 +1649,68 @@ export class AimEngine {
     }
 
     if (code === kb.jump || code === kb.jumpAlt) {
-      if (!isRepeat) this.triggerJump();
+      if (!isRepeat) {
+        const nowMs = performance.now();
+        if (
+          this.pendingSuperglideCrouchMs > 0 &&
+          !this.superglideAttemptedThisMantle &&
+          nowMs - this.pendingSuperglideCrouchMs <= 55
+        ) {
+          const deltaMs = this.pendingSuperglideCrouchMs - nowMs;
+          this.pendingSuperglideCrouchMs = 0;
+          this.lastJumpPressMs = nowMs;
+          this.executeSuperglide(deltaMs);
+        } else {
+          this.lastJumpPressMs = nowMs;
+          if (
+            this.isInSuperglideWindow() &&
+            !this.superglideAttemptedThisMantle
+          ) {
+            this.pendingSuperglideJumpMs = nowMs;
+          } else if (
+            this.isMantleEarlyZone() &&
+            !this.superglideAttemptedThisMantle
+          ) {
+            if (
+              this.lastCrouchPressMs > 0 &&
+              nowMs - this.lastCrouchPressMs <= 65
+            ) {
+              this.recordSuperglideMiss('early', null);
+            }
+          } else if (this.isMantling) {
+            // Ignore jump presses during early clamber climb
+          } else {
+            if (
+              this.postMantleLateTimer > 0 &&
+              !this.superglideAttemptedThisMantle &&
+              this.lastCrouchPressMs > 0 &&
+              nowMs - this.lastCrouchPressMs <= 65
+            ) {
+              this.recordSuperglideMiss('late', null);
+            }
+            this.triggerJump();
+          }
+        }
+      }
     }
     if (code === kb.crouchHold && !isWheel) {
       if (!isRepeat) {
-        this.triggerSlideIfEligible();
-        this.isCrouchHoldActive = true;
+        if (!this.handleSuperglideCrouchInput(true)) {
+          this.triggerSlideIfEligible();
+          this.isCrouchHoldActive = true;
+        }
       }
     }
     if (code === kb.crouchToggle && !isWheel) {
       if (!isRepeat) {
-        if (this.isCrouchToggled) {
-          this.isCrouchToggled = false;
-          if (!this.isCrouchHoldActive) this.isSliding = false;
-        } else {
-          this.triggerSlideIfEligible();
-          this.isCrouchToggled = true;
+        if (!this.handleSuperglideCrouchInput(false)) {
+          if (this.isCrouchToggled) {
+            this.isCrouchToggled = false;
+            if (!this.isCrouchHoldActive) this.isSliding = false;
+          } else {
+            this.triggerSlideIfEligible();
+            this.isCrouchToggled = true;
+          }
         }
       }
     }
@@ -1230,6 +1757,17 @@ export class AimEngine {
       this.isCrouchHoldActive = false;
       this.isCrouchToggled = false;
       this.isSliding = false;
+      this.isMantling = false;
+      this.mantleBox = null;
+      this.postMantleGlideTimer = 0;
+      this.postMantleLateTimer = 0;
+      this.lastJumpPressMs = 0;
+      this.lastCrouchPressMs = 0;
+      this.pendingSuperglideJumpMs = 0;
+      this.pendingSuperglideCrouchMs = 0;
+      this.superglideBoostTimer = 0;
+      this.superglideFovKick = 0;
+      this.superglideCrouchAirTimer = 0;
       this.tapStrafeFeedbackTimer = 0;
       this.lastYawDelta = 0;
       this.lastDirPress = null;
@@ -1462,6 +2000,9 @@ export class AimEngine {
     }
     if (this.recoilWallMesh) {
       targetMeshes.push(this.recoilWallMesh);
+    }
+    if (this.boxMeshes.length > 0) {
+      targetMeshes.push(...this.boxMeshes);
     }
 
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
@@ -1861,6 +2402,7 @@ export class AimEngine {
    * - Auto-sprint forward when not ADS/firing/crouching; combat strafe speed otherwise
    * - Slide burst + Slide-Jump + Bunny-Hop momentum preservation
    * - True Source air-strafing (low airWishCap, high sv_airaccelerate)
+   * - WorldBox collision, Mantle clambering & millisecond-accurate Superglide launch
    */
   private updatePlayerMovement(dt: number) {
     const weapon = this.getActiveWeapon();
@@ -1883,8 +2425,68 @@ export class AimEngine {
     if (this.tapStrafeFeedbackTimer > 0) {
       this.tapStrafeFeedbackTimer = Math.max(0, this.tapStrafeFeedbackTimer - dt);
     }
-    if (!this.isGrounded) {
+    if (this.mantleCooldown > 0) {
+      this.mantleCooldown = Math.max(0, this.mantleCooldown - dt);
+    }
+    if (this.postMantleGlideTimer > 0) {
+      this.postMantleGlideTimer = Math.max(0, this.postMantleGlideTimer - dt);
+    }
+    if (this.postMantleLateTimer > 0) {
+      this.postMantleLateTimer = Math.max(0, this.postMantleLateTimer - dt);
+      if (this.postMantleLateTimer === 0 && !this.isMantling) {
+        this.mantleBox = null;
+      }
+    }
+    if (this.superglideBoostTimer > 0) {
+      this.superglideBoostTimer = Math.max(0, this.superglideBoostTimer - dt);
+    }
+    if (this.superglideCrouchAirTimer > 0) {
+      this.superglideCrouchAirTimer = Math.max(
+        0,
+        this.superglideCrouchAirTimer - dt
+      );
+    }
+    if (this.superglideFeedbackTimer > 0) {
+      this.superglideFeedbackTimer = Math.max(
+        0,
+        this.superglideFeedbackTimer - dt
+      );
+    }
+    if (this.superglideFovKick > 0) {
+      this.superglideFovKick = Math.max(0, this.superglideFovKick - 16 * dt);
+    }
+    if (!this.isGrounded && !this.isMantling) {
       this.lurchElapsed += dt;
+    }
+
+    // Expire pending Superglide chord windows cleanly
+    const nowMs = performance.now();
+    if (
+      this.pendingSuperglideJumpMs > 0 &&
+      nowMs - this.pendingSuperglideJumpMs > 65
+    ) {
+      this.pendingSuperglideJumpMs = 0;
+      if (!this.superglideAttemptedThisMantle) {
+        this.recordSuperglideMiss('jump_only', null);
+      }
+      if (this.isMantling) {
+        this.playerPos.x = this.mantleEndPos.x;
+        this.playerPos.z = this.mantleEndPos.z;
+        this.jumpOffsetY = this.mantleEndPos.y;
+        this.isMantling = false;
+        this.mantleBox = null;
+        this.isGrounded = true;
+      }
+      this.triggerJump();
+    }
+    if (
+      this.pendingSuperglideCrouchMs > 0 &&
+      nowMs - this.pendingSuperglideCrouchMs > 55
+    ) {
+      this.pendingSuperglideCrouchMs = 0;
+      if (!this.superglideAttemptedThisMantle) {
+        this.recordSuperglideMiss('crouch_only', null);
+      }
     }
 
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
@@ -1895,6 +2497,61 @@ export class AimEngine {
         .addScaledVector(fwd, forwardInput)
         .addScaledVector(rgt, rightInput)
         .normalize();
+    }
+
+    // Handle active Mantle (clamber) animation
+    if (this.isMantling) {
+      if (forwardInput < 0) {
+        this.isMantling = false;
+        this.mantleBox = null;
+        this.isGrounded = false;
+        this.mantleCooldown = 0.2;
+        this.playerVel.y = -0.5;
+      } else {
+        this.mantleElapsed += dt;
+        const progress = Math.min(
+          1,
+          this.mantleElapsed / Math.max(0.05, this.mantleDuration)
+        );
+        const yT = 1 - Math.pow(1 - progress, 2.2);
+        const xzT =
+          progress < 0.55 ? 0 : Math.pow((progress - 0.55) / 0.45, 1.4);
+
+        this.playerPos.x =
+          this.mantleStartPos.x +
+          (this.mantleEndPos.x - this.mantleStartPos.x) * xzT;
+        this.playerPos.z =
+          this.mantleStartPos.z +
+          (this.mantleEndPos.z - this.mantleStartPos.z) * xzT;
+        this.jumpOffsetY =
+          this.mantleStartPos.y +
+          (this.mantleEndPos.y - this.mantleStartPos.y) * yT;
+
+        const mantlePitchBob = Math.sin(progress * Math.PI) * 0.045;
+
+        if (progress >= 1) {
+          this.playerPos.x = this.mantleEndPos.x;
+          this.playerPos.z = this.mantleEndPos.z;
+          this.jumpOffsetY = this.mantleEndPos.y;
+          this.isMantling = false;
+          this.isGrounded = true;
+          this.postMantleGlideTimer = APEX_POST_MANTLE_WINDOW;
+          this.postMantleLateTimer = APEX_POST_MANTLE_LATE;
+        }
+
+        this.currentEyeHeight +=
+          (STAND_EYE_HEIGHT - this.currentEyeHeight) * Math.min(1, 22 * dt);
+        this.crouchBlend += (0 - this.crouchBlend) * Math.min(1, 18 * dt);
+        this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
+        this.cameraRoll += (0 - this.cameraRoll) * Math.min(1, 14 * dt);
+
+        this.movementState = 'mantle';
+        this.camera.position.copy(this.playerPos);
+        this.camera.rotation.y = this.yaw;
+        this.camera.rotation.x = this.pitch - mantlePitchBob;
+        this.camera.rotation.z = this.cameraRoll;
+        return;
+      }
     }
 
     if (this.isGrounded) {
@@ -1986,21 +2643,83 @@ export class AimEngine {
         }
       }
       const horiz = Math.hypot(this.playerVel.x, this.playerVel.z);
-      if (horiz > 10.6) {
-        const s = 10.6 / horiz;
+      if (horiz > APEX_AIR_MAX_HORIZ_SPEED) {
+        const s = APEX_AIR_MAX_HORIZ_SPEED / horiz;
         this.playerVel.x *= s;
         this.playerVel.z *= s;
       }
     }
 
-    // Vertical jump / gravity physics decoupled from grounded eye height
+    // Apply horizontal displacement
+    this.playerPos.x += this.playerVel.x * dt;
+    this.playerPos.z += this.playerVel.z * dt;
+
+    // Keep player inside active arena bounds
+    const bounds = this.getArenaBounds();
+    if (this.playerPos.x < bounds.minX) {
+      this.playerPos.x = bounds.minX;
+      this.playerVel.x = Math.max(0, this.playerVel.x);
+    } else if (this.playerPos.x > bounds.maxX) {
+      this.playerPos.x = bounds.maxX;
+      this.playerVel.x = Math.min(0, this.playerVel.x);
+    }
+    if (this.playerPos.z < bounds.minZ) {
+      this.playerPos.z = bounds.minZ;
+      this.playerVel.z = Math.max(0, this.playerVel.z);
+    } else if (this.playerPos.z > bounds.maxZ) {
+      this.playerPos.z = bounds.maxZ;
+      this.playerVel.z = Math.min(0, this.playerVel.z);
+    }
+
+    // Resolve solid WorldBox collisions
+    const touchedWall = this.resolveBoxCollisions();
+
+    // Check surface support beneath feet (walking off box edges)
+    const supportY = this.getSupportHeight(
+      this.playerPos.x,
+      this.playerPos.z,
+      this.jumpOffsetY
+    );
+    if (this.isGrounded && this.jumpOffsetY > supportY + 0.05) {
+      this.isGrounded = false;
+    }
+
+    // Vertical jump / gravity physics + automatic mantle detection
     if (!this.isGrounded) {
+      if (touchedWall && touchedWall.box.climbable && this.mantleCooldown <= 0) {
+        const dot =
+          wishDir.x * -touchedWall.normalX + wishDir.z * -touchedWall.normalZ;
+        const feetY = this.jumpOffsetY;
+        const deltaH = touchedWall.box.topY - feetY;
+        if (
+          dot > 0.35 &&
+          feetY < touchedWall.box.topY - 0.1 &&
+          deltaH <= 2.45 &&
+          this.playerVel.y > -8.5
+        ) {
+          this.startMantle(
+            touchedWall.box,
+            touchedWall.normalX,
+            touchedWall.normalZ
+          );
+          this.movementState = 'mantle';
+          this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
+          this.camera.position.copy(this.playerPos);
+          this.camera.rotation.y = this.yaw;
+          this.camera.rotation.x = this.pitch;
+          this.camera.rotation.z = this.cameraRoll;
+          return;
+        }
+      }
+
       this.playerVel.y -= APEX_GRAVITY * dt;
       this.jumpOffsetY += this.playerVel.y * dt;
-      if (this.jumpOffsetY <= 0) {
-        this.jumpOffsetY = 0;
+      if (this.jumpOffsetY <= supportY && this.playerVel.y <= 0) {
+        this.jumpOffsetY = supportY;
         this.playerVel.y = 0;
         this.isGrounded = true;
+        this.superglideBoostTimer = 0;
+        this.superglideCrouchAirTimer = 0;
 
         const landingSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
         // Bunny-Hop execution: jump buffered on landing preserves horizontal speed!
@@ -2026,59 +2745,46 @@ export class AimEngine {
       }
     }
 
-    // Apply horizontal displacement
-    this.playerPos.x += this.playerVel.x * dt;
-    this.playerPos.z += this.playerVel.z * dt;
-
-    // Keep player inside tactical shooting bay
-    if (this.playerPos.x < -10.5) {
-      this.playerPos.x = -10.5;
-      this.playerVel.x = Math.max(0, this.playerVel.x);
-    } else if (this.playerPos.x > 10.5) {
-      this.playerPos.x = 10.5;
-      this.playerVel.x = Math.min(0, this.playerVel.x);
-    }
-    if (this.playerPos.z < -1.0) {
-      this.playerPos.z = -1.0;
-      this.playerVel.z = Math.max(0, this.playerVel.z);
-    } else if (this.playerPos.z > 11.5) {
-      this.playerPos.z = 11.5;
-      this.playerVel.z = Math.min(0, this.playerVel.z);
-    }
-
-    // Instant, snappy grounded eye-height transition for crouch-spam & slide
+    // Instant, snappy grounded eye-height transition for crouch-spam, slide & superglide air-crouch
+    const visualCrouch = crouching || this.superglideCrouchAirTimer > 0;
     const targetEye = this.isSliding
       ? SLIDE_EYE_HEIGHT
-      : crouching
+      : visualCrouch
         ? CROUCH_EYE_HEIGHT
         : STAND_EYE_HEIGHT;
     this.currentEyeHeight +=
       (targetEye - this.currentEyeHeight) * Math.min(1, 26 * dt);
     this.crouchBlend +=
-      ((crouching || this.isSliding ? 1 : 0) - this.crouchBlend) *
+      ((visualCrouch || this.isSliding ? 1 : 0) - this.crouchBlend) *
       Math.min(1, 22 * dt);
 
     this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
 
-    // Subtle velocity-driven lateral roll for authentic strafe, slide & tap-strafe feel
+    // Subtle velocity-driven lateral roll for authentic strafe, slide, superglide & tap-strafe feel
     const lateralSpeed = this.playerVel.x * rgt.x + this.playerVel.z * rgt.z;
     const normLat = Math.max(-1, Math.min(1, lateralSpeed / 5.5));
     const targetRoll = this.isSliding
       ? -0.036 * (rightInput === 0 ? Math.sign(normLat || 1) : rightInput)
-      : this.tapStrafeFeedbackTimer > 0 && !this.isGrounded
-        ? -0.028 * normLat
-        : -0.015 * normLat;
+      : this.superglideBoostTimer > 0 && !this.isGrounded
+        ? -0.03 * normLat
+        : this.tapStrafeFeedbackTimer > 0 && !this.isGrounded
+          ? -0.028 * normLat
+          : -0.015 * normLat;
     this.cameraRoll += (targetRoll - this.cameraRoll) * Math.min(1, 14 * dt);
 
-    this.movementState = !this.isGrounded
-      ? this.tapStrafeFeedbackTimer > 0
-        ? 'lurch'
-        : 'air'
-      : this.isSliding
-        ? 'slide'
-        : crouching
-          ? 'crouch'
-          : 'stand';
+    this.movementState = this.isMantling
+      ? 'mantle'
+      : !this.isGrounded
+        ? this.superglideBoostTimer > 0
+          ? 'superglide'
+          : this.tapStrafeFeedbackTimer > 0
+            ? 'lurch'
+            : 'air'
+        : this.isSliding
+          ? 'slide'
+          : crouching
+            ? 'crouch'
+            : 'stand';
 
     this.camera.position.copy(this.playerPos);
     this.camera.rotation.y = this.yaw;
@@ -2501,6 +3207,23 @@ export class AimEngine {
       bannerTone: this.bannerTone,
       hitMarker: this.hitMarker,
       damagePopups: this.damagePopups.map(({ age: _age, targetId: _tid, ...p }) => p),
+      superglide: {
+        isMantling: this.isMantling,
+        mantleProgress:
+          this.isMantling && this.mantleDuration > 0
+            ? Math.min(1, this.mantleElapsed / this.mantleDuration)
+            : this.postMantleGlideTimer > 0
+              ? 1
+              : 0,
+        inWindow: this.isInSuperglideWindow() && !this.superglideAttemptedThisMantle,
+        attempts: this.superglideAttempts,
+        successes: this.superglideSuccesses,
+        streak: this.superglideStreak,
+        bestStreak: this.superglideBestStreak,
+        lastStatus: this.superglideLastStatus,
+        lastDeltaMs: this.superglideLastDeltaMs,
+        feedbackTimer: this.superglideFeedbackTimer,
+      },
     });
   }
 }

@@ -13,7 +13,7 @@ rules_version = '2';
 // 2. Collection user_settings/{userId} (doc ID == Firebase Auth UID)
 //    Fields: ownerId (string == userId, immutable), apexSens (0.1..20), adsMultiplier (0.2..3.0),
 //            mouseDpi (100..25600), fov (70..110), adsMode (hold|toggle),
-//            keybinds (map of 12 exact string key codes matching ^[A-Za-z0-9]{1,24}$),
+//            keybinds (map of 13 exact string key codes matching ^[A-Za-z0-9]{1,24}$),
 //            recoilEnabled (bool), recoilSmoothingEnabled (bool),
 //            soundVolume (0..1), showDamageNumbers (bool), damageNumberMode (stacking|floating),
 //            showRecoilGraph (bool), crosshairColor (#RRGGBB), crosshairSize (2..24),
@@ -134,7 +134,7 @@ service cloud.firestore {
           'durationSec', 'smoothingActivePct', 'createdAt'
         ])
         && data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128
-        && data.modeId in ['close_strafe', 'mid_tracking', 'flick_switch', 'aerial_arc', 'firing_range']
+        && data.modeId in ['close_strafe', 'mid_tracking', 'flick_switch', 'aerial_arc', 'firing_range', 'movement_gym']
         && isWeaponSlug(data.weaponId)
         && data.armorTier in ['white', 'blue', 'purple', 'red']
         && data.recoilEnabled is bool

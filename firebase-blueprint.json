@@ -13,7 +13,7 @@
         "modeId": {
           "type": "string",
           "description": "Training scenario identifier",
-          "pattern": "^(close_strafe|mid_tracking|flick_switch|aerial_arc|firing_range)$"
+          "pattern": "^(close_strafe|mid_tracking|flick_switch|aerial_arc|firing_range|movement_gym)$"
         },
         "weaponId": {
           "type": "string",

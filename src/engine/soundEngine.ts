@@ -244,4 +244,81 @@ export class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.13);
   }
+
+  playMantle() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const master = this.volume;
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520, now);
+    bp.Q.setValueAtTime(1.4, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.14 * master, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.09);
+
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(170, now);
+    osc.frequency.exponentialRampToValueAtTime(85, now + 0.075);
+    oGain.gain.setValueAtTime(0.18 * master, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+    osc.connect(oGain);
+    oGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.085);
+  }
+
+  playSuperglide(isPerfect: boolean) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const master = this.volume;
+
+    // Punchy aerodynamic whoosh
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(500, now);
+    bp.frequency.exponentialRampToValueAtTime(2600, now + 0.16);
+    bp.Q.setValueAtTime(1.0, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.24 * master, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.2);
+
+    // Crisp confirmation chime
+    const notes = isPerfect ? [740, 1110, 1480] : [620, 930];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = isPerfect ? 'triangle' : 'sine';
+      const t = now + i * 0.035;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime((isPerfect ? 0.18 : 0.13) * master, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    });
+  }
 }

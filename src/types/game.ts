@@ -3,7 +3,8 @@ export type ModeId =
   | 'mid_tracking'
   | 'flick_switch'
   | 'aerial_arc'
-  | 'firing_range';
+  | 'firing_range'
+  | 'movement_gym';
 
 /** Dynamic weapon slug identifier (^[a-z0-9_-]{2,40}$) */
 export type WeaponId = string;
@@ -20,7 +21,38 @@ export type ArmorTier = 'white' | 'blue' | 'purple' | 'red';
 
 export type AdsMode = 'hold' | 'toggle';
 export type DamageNumberMode = 'stacking' | 'floating';
-export type MovementState = 'stand' | 'crouch' | 'slide' | 'air' | 'lurch';
+export type MovementState =
+  | 'stand'
+  | 'crouch'
+  | 'slide'
+  | 'air'
+  | 'lurch'
+  | 'mantle'
+  | 'superglide';
+
+export type SuperglideFeedbackStatus =
+  | 'none'
+  | 'perfect'
+  | 'good'
+  | 'early'
+  | 'late'
+  | 'crouch_late'
+  | 'crouch_early'
+  | 'jump_only'
+  | 'crouch_only';
+
+export interface SuperglideHudState {
+  isMantling: boolean;
+  mantleProgress: number; // 0..1
+  inWindow: boolean;
+  attempts: number;
+  successes: number;
+  streak: number;
+  bestStreak: number;
+  lastStatus: SuperglideFeedbackStatus;
+  lastDeltaMs: number | null;
+  feedbackTimer: number;
+}
 
 export type KeybindAction =
   | 'moveForward'
@@ -178,6 +210,7 @@ export interface LiveHudState {
     color: string;
   } | null;
   damagePopups: DamagePopup[];
+  superglide: SuperglideHudState;
 }
 
 export interface SessionResult {

@@ -5,6 +5,7 @@ import type {
   ModeId,
   UserSettings,
 } from '../types/game';
+import { DEFAULT_KEYBINDS } from './keybinds';
 
 export const MODES: Record<ModeId, ModeDefinition> = {
   close_strafe: {
@@ -72,6 +73,19 @@ export const MODES: Record<ModeId, ModeDefinition> = {
     focusTag: 'リコイル壁 / ウォームアップ',
     accent: '#00f5d4',
   },
+  movement_gym: {
+    id: 'movement_gym',
+    name: 'スーパーグライド＆キャラコン練習場',
+    shortName: 'MOVEMENT GYM',
+    subtitle: '3段階の高さボックス・ギャップ越え・柱タップストレイフ専用マップ',
+    description:
+      '低・中・高の3種ボックス、ギャップ越えコース、柱タップストレイフコース、実戦ダミーを備えたキャラコン専用マップ。よじ登り(MANTLE)頂点でJump＋しゃがみ同時押しのタイミングをリアルタイム計測できます。',
+    durationSec: 0,
+    recommendedWeapon: 'r99_smg',
+    engagementRange: 'フリーマップ',
+    focusTag: 'スーパーグライド / タップストレイフ',
+    accent: '#fbbf24',
+  },
 };
 
 export const MODE_LIST: ModeDefinition[] = [
@@ -80,6 +94,7 @@ export const MODE_LIST: ModeDefinition[] = [
   MODES.flick_switch,
   MODES.aerial_arc,
   MODES.firing_range,
+  MODES.movement_gym,
 ];
 
 export const ARMOR_TIERS: Record<ArmorTier, ArmorConfig> = {
@@ -134,21 +149,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   mouseDpi: 800,
   fov: 104,
   adsMode: 'hold',
-  keybinds: {
-    moveForward: 'KeyW',
-    tapStrafe: 'None',
-    moveBackward: 'KeyS',
-    moveLeft: 'KeyA',
-    moveRight: 'KeyD',
-    jump: 'Space',
-    jumpAlt: 'None',
-    crouchHold: 'ShiftLeft',
-    crouchToggle: 'KeyC',
-    reload: 'KeyR',
-    weaponNext: 'WheelDown',
-    weaponPrev: 'WheelUp',
-    clearWall: 'KeyG',
-  },
+  keybinds: { ...DEFAULT_KEYBINDS },
   recoilEnabled: true,
   recoilSmoothingEnabled: true,
   soundVolume: 0.65,

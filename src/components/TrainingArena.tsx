@@ -82,6 +82,18 @@ const INITIAL_HUD: LiveHudState = {
   bannerTone: 'info',
   hitMarker: null,
   damagePopups: [],
+  superglide: {
+    isMantling: false,
+    mantleProgress: 0,
+    inWindow: false,
+    attempts: 0,
+    successes: 0,
+    streak: 0,
+    bestStreak: 0,
+    lastStatus: 'none',
+    lastDeltaMs: null,
+    feedbackTimer: 0,
+  },
 };
 
 export const TrainingArena: React.FC<Props> = ({
@@ -202,18 +214,82 @@ export const TrainingArena: React.FC<Props> = ({
     hud.smoothingFactor >= 0.35;
 
   const stateBadgeColor =
-    hud.movementState === 'lurch'
-      ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4] shadow-[0_0_12px_rgba(0,245,212,0.35)]'
-      : hud.movementState === 'slide'
-        ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
-        : hud.movementState === 'crouch'
-          ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-          : hud.movementState === 'air'
-            ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
-            : 'border-slate-700 bg-slate-900/80 text-slate-400';
+    hud.movementState === 'superglide'
+      ? 'border-amber-300 bg-gradient-to-r from-amber-500/30 to-[#00f5d4]/30 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.45)]'
+      : hud.movementState === 'mantle'
+        ? 'border-sky-400/80 bg-sky-500/25 text-sky-200'
+        : hud.movementState === 'lurch'
+          ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4] shadow-[0_0_12px_rgba(0,245,212,0.35)]'
+          : hud.movementState === 'slide'
+            ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+            : hud.movementState === 'crouch'
+              ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+              : hud.movementState === 'air'
+                ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
+                : 'border-slate-700 bg-slate-900/80 text-slate-400';
 
   const stateLabel =
-    hud.movementState === 'lurch' ? 'TAP STRAFE' : hud.movementState;
+    hud.movementState === 'superglide'
+      ? 'SUPERGLIDE'
+      : hud.movementState === 'mantle'
+        ? 'MANTLE'
+        : hud.movementState === 'lurch'
+          ? 'TAP STRAFE'
+          : hud.movementState;
+
+  const sg = hud.superglide;
+  const sgSuccessRate =
+    sg.attempts > 0 ? Math.round((sg.successes / sg.attempts) * 100) : 0;
+  const sgDeltaLabel =
+    sg.lastDeltaMs !== null
+      ? `${sg.lastDeltaMs >= 0 ? `+${sg.lastDeltaMs}` : sg.lastDeltaMs}ms`
+      : '';
+  const sgFeedback = (() => {
+    switch (sg.lastStatus) {
+      case 'perfect':
+        return {
+          text: `PERFECT SUPERGLIDE (${sgDeltaLabel})`,
+          cls: 'border-[#00f5d4] bg-[#00f5d4]/20 text-[#00f5d4]',
+        };
+      case 'good':
+        return {
+          text: `SUPERGLIDE (${sgDeltaLabel})`,
+          cls: 'border-amber-400 bg-amber-500/20 text-amber-200',
+        };
+      case 'early':
+        return {
+          text: '早すぎ！登り切りで同時押し',
+          cls: 'border-rose-400/70 bg-rose-500/20 text-rose-200',
+        };
+      case 'late':
+        return {
+          text: '遅すぎ！登り終わりの瞬間',
+          cls: 'border-rose-400/70 bg-rose-500/20 text-rose-200',
+        };
+      case 'crouch_late':
+        return {
+          text: `しゃがみ遅れ (${sgDeltaLabel})`,
+          cls: 'border-orange-400/70 bg-orange-500/20 text-orange-200',
+        };
+      case 'crouch_early':
+        return {
+          text: `ジャンプ遅れ (${sgDeltaLabel})`,
+          cls: 'border-orange-400/70 bg-orange-500/20 text-orange-200',
+        };
+      case 'jump_only':
+        return {
+          text: 'しゃがみ未入力 (Jumpのみ)',
+          cls: 'border-slate-500 bg-slate-800/90 text-slate-200',
+        };
+      case 'crouch_only':
+        return {
+          text: 'ジャンプ未入力 (Crouchのみ)',
+          cls: 'border-slate-500 bg-slate-800/90 text-slate-200',
+        };
+      default:
+        return null;
+    }
+  })();
 
   return (
     <div
@@ -283,6 +359,20 @@ export const TrainingArena: React.FC<Props> = ({
             <span>·</span>
             <span>FOV {settings.fov}</span>
           </div>
+          {modeId === 'movement_gym' && (
+            <div className="mt-1 rounded-md border border-amber-400/40 bg-[#0b0f18]/85 px-3 py-1.5 backdrop-blur-sm text-[11px] font-mono-num">
+              <div className="flex items-center justify-between gap-3 text-amber-300 font-bold">
+                <span>SG 成功</span>
+                <span>
+                  {sg.successes} / {sg.attempts} ({sgSuccessRate}%)
+                </span>
+              </div>
+              <div className="mt-0.5 flex items-center justify-between gap-3 text-[10px] text-slate-300">
+                <span>STREAK {sg.streak}</span>
+                <span className="text-slate-400">BEST {sg.bestStreak}</span>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-5 rounded-lg border border-slate-700/70 bg-[#0b0f18]/85 px-6 py-2 backdrop-blur-sm">
@@ -431,8 +521,46 @@ export const TrainingArena: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Bottom-Center: Dynamic Keybind & Source Strafe Speed HUD */}
-      <div className="pointer-events-none fixed bottom-5 left-1/2 z-20 -translate-x-1/2 hidden sm:flex items-center gap-3 rounded-lg border border-slate-700/70 bg-[#0b0f18]/80 px-3.5 py-2 backdrop-blur-sm">
+      {/* Bottom-Center: Superglide Timing Gauge, Feedback Pill & Dynamic Keybind HUD */}
+      <div className="pointer-events-none fixed bottom-5 left-1/2 z-20 -translate-x-1/2 flex flex-col items-center gap-2">
+        {isLocked && sg.feedbackTimer > 0 && sgFeedback && (
+          <div
+            className={`rounded-md border px-3 py-1 font-display text-[11px] font-bold tracking-wider shadow-lg backdrop-blur-sm whitespace-nowrap ${sgFeedback.cls}`}
+          >
+            {sgFeedback.text}
+          </div>
+        )}
+
+        {isLocked && (sg.isMantling || sg.inWindow) && (
+          <div className="w-60 rounded-md border border-slate-700/80 bg-[#0b0f18]/90 px-3 py-1.5 backdrop-blur-sm shadow-lg">
+            <div className="flex items-center justify-between text-[10px] font-bold tracking-wider mb-1">
+              <span className={sg.inWindow ? 'text-[#00f5d4] animate-pulse' : 'text-sky-300'}>
+                {sg.inWindow ? 'JUMP + CROUCH NOW!' : 'MANTLE...'}
+              </span>
+              <span className="font-mono-num text-slate-300">
+                {Math.round(sg.mantleProgress * 100)}%
+              </span>
+            </div>
+            <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+              {/* Highlighted GLIDE ZONE (76% - 100%) */}
+              <div
+                className="absolute top-0 bottom-0 right-0 bg-gradient-to-r from-[#00f5d4]/50 to-amber-400/70 border-l border-[#00f5d4]"
+                style={{ width: '24%' }}
+              />
+              {/* Current mantle progress fill */}
+              <div
+                className={`absolute top-0 bottom-0 left-0 ${
+                  sg.inWindow
+                    ? 'bg-gradient-to-r from-[#00f5d4] to-amber-300'
+                    : 'bg-sky-400'
+                }`}
+                style={{ width: `${Math.round(sg.mantleProgress * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="hidden sm:flex items-center gap-3 rounded-lg border border-slate-700/70 bg-[#0b0f18]/80 px-3.5 py-2 backdrop-blur-sm">
         <div className="flex flex-col items-center gap-1 font-mono-num text-[10px] font-bold">
           <div className="flex items-center gap-1">
             <div
@@ -489,6 +617,7 @@ export const TrainingArena: React.FC<Props> = ({
           <span className="text-center font-mono-num text-[10px] text-slate-300">
             {hud.moveSpeedMps.toFixed(1)} m/s
           </span>
+        </div>
         </div>
       </div>
 
@@ -580,6 +709,11 @@ export const TrainingArena: React.FC<Props> = ({
         {modeId === 'firing_range' && (
           <div className="text-[10px] text-slate-400 bg-[#0b0f18]/75 px-2.5 py-1 rounded border border-slate-800">
             左の壁で弾痕確認 · [{formatKeyCode(kb.clearWall)}] 壁クリア · [1-0] 武器切替 · [ESC] メニュー
+          </div>
+        )}
+        {modeId === 'movement_gym' && (
+          <div className="text-[10px] text-amber-200/90 bg-[#0b0f18]/80 px-2.5 py-1 rounded border border-amber-500/30">
+            中央: 低/中/高ボックス · 左: ギャップ越え · 右: 柱タップストレイフ · 奥: 連続SG＆ダミー
           </div>
         )}
       </div>
@@ -752,6 +886,26 @@ export const TrainingArena: React.FC<Props> = ({
               </strong>
             </div>
 
+            <div className="mt-2 rounded-lg border border-amber-400/25 bg-amber-500/5 px-3 py-1.5 text-center text-[11px] text-slate-300">
+              <strong className="text-amber-300">スーパーグライド手順:</strong>{' '}
+              箱に向かってジャンプしてよじ登り(MANTLE) → 登り切りの頂点で{' '}
+              <strong className="text-white">{formatKeyCode(kb.jump)}</strong>{' '}
+              ＋{' '}
+              <strong className="text-white">
+                {formatKeyCode(kb.crouchHold)}
+                {kb.crouchToggle !== 'None'
+                  ? ` / ${formatKeyCode(kb.crouchToggle)}`
+                  : ''}
+              </strong>{' '}
+              をほぼ同時押し（方向キー{' '}
+              <strong className="text-amber-200">
+                {formatCompactKey(kb.moveForward)}/
+                {formatCompactKey(kb.moveLeft)}/
+                {formatCompactKey(kb.moveRight)}
+              </strong>{' '}
+              で前後左右へ発射！）
+            </div>
+
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -791,7 +945,8 @@ export const TrainingArena: React.FC<Props> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                {modeId === 'firing_range' && hud.elapsedSec >= 3 && (
+                {(modeId === 'firing_range' || modeId === 'movement_gym') &&
+                  hud.elapsedSec >= 3 && (
                   <button
                     type="button"
                     onClick={() =>

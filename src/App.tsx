@@ -503,7 +503,7 @@ export default function App() {
                           active
                             ? 'border-rose-500/80 bg-[#141c2b] shadow-lg shadow-rose-500/10'
                             : 'border-slate-800 bg-[#101622]/90 hover:border-slate-700 hover:bg-[#131b29]'
-                        } ${m.id === 'firing_range' ? 'sm:col-span-2' : ''}`}
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span
@@ -772,18 +772,32 @@ export default function App() {
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedMode('firing_range');
-                  setSelectedWeapon('r301_ar');
-                  setArenaKey((k) => k + 1);
-                  setScreen('training');
-                }}
-                className="rounded-lg border border-[#00f5d4]/40 bg-[#00f5d4]/10 px-4 py-2 text-xs font-semibold text-[#00f5d4] hover:bg-[#00f5d4]/20 transition cursor-pointer"
-              >
-                リコイル壁で試す
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMode('movement_gym');
+                    setSelectedWeapon('r99_smg');
+                    setArenaKey((k) => k + 1);
+                    setScreen('training');
+                  }}
+                  className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 transition cursor-pointer"
+                >
+                  スーパーグライド練習場へ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMode('firing_range');
+                    setSelectedWeapon('r301_ar');
+                    setArenaKey((k) => k + 1);
+                    setScreen('training');
+                  }}
+                  className="rounded-lg border border-[#00f5d4]/40 bg-[#00f5d4]/10 px-4 py-2 text-xs font-semibold text-[#00f5d4] hover:bg-[#00f5d4]/20 transition cursor-pointer"
+                >
+                  リコイル壁で試す
+                </button>
+              </div>
             </section>
           </main>
         </div>
