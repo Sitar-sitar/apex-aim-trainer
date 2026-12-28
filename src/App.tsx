@@ -54,6 +54,7 @@ import {
 } from './lib/firebase';
 import type {
   ArmorTier,
+  DummyFireMode,
   ModeId,
   SessionResult,
   StoredTrainingSession,
@@ -69,6 +70,7 @@ export default function App() {
   const [selectedMode, setSelectedMode] = useState<ModeId>('close_strafe');
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('r99_smg');
   const [armorTier, setArmorTier] = useState<ArmorTier>('purple');
+  const [dummyFireMode, setDummyFireMode] = useState<DummyFireMode>('normal');
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
   const [weapons, setWeapons] = useState<WeaponDefinition[]>(DEFAULT_WEAPON_LIST);
   const [lastResult, setLastResult] = useState<SessionResult | null>(null);
@@ -339,8 +341,10 @@ export default function App() {
           weapons={weapons}
           initialWeaponId={currentWeapon.id}
           armorTier={armorTier}
+          dummyFireMode={dummyFireMode}
           settings={settings}
           onChangeArmor={setArmorTier}
+          onChangeDummyFireMode={setDummyFireMode}
           onChangeWeapon={setSelectedWeapon}
           onOpenSettings={() => openSettingsAt('general')}
           onOpenKeybinds={() => openSettingsAt('keybinds')}
@@ -719,6 +723,64 @@ export default function App() {
                           />
                           <span className="font-mono-num text-[11px]">
                             {a.totalHp} HP
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Shooting Combat Dummy Selector */}
+                  <div>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-wider text-slate-300">
+                        <Crosshair className="h-3.5 w-3.5 text-rose-400" />
+                        ダミー反撃（射撃ダミー）
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        遮蔽物＆キャラコンで回避
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          {
+                            mode: 'off',
+                            label: 'OFF',
+                            sub: '射撃なし',
+                            activeCls:
+                              'border-slate-500 bg-slate-800 text-white',
+                          },
+                          {
+                            mode: 'normal',
+                            label: 'NORMAL',
+                            sub: '標準精度・回避可',
+                            activeCls:
+                              'border-amber-400/80 bg-amber-500/15 text-amber-200',
+                          },
+                          {
+                            mode: 'hard',
+                            label: 'HARD',
+                            sub: '高精度・高速弾',
+                            activeCls:
+                              'border-rose-500/80 bg-rose-500/15 text-rose-200',
+                          },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.mode}
+                          type="button"
+                          onClick={() => setDummyFireMode(opt.mode)}
+                          className={`flex flex-col items-center rounded-lg border py-2 px-1 text-xs font-semibold transition cursor-pointer ${
+                            dummyFireMode === opt.mode
+                              ? opt.activeCls
+                              : 'border-slate-800 bg-[#0b0f18] text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <span className="font-display text-[11px] font-bold tracking-wider">
+                            {opt.label}
+                          </span>
+                          <span className="text-[10px] opacity-80">
+                            {opt.sub}
                           </span>
                         </button>
                       ))}

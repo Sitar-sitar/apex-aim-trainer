@@ -18,6 +18,7 @@ import { getWeaponOrFallback } from '../data/weapons';
 import { AimEngine } from '../engine/aimEngine';
 import type {
   ArmorTier,
+  DummyFireMode,
   LiveHudState,
   ModeId,
   SessionResult,
@@ -33,8 +34,10 @@ interface Props {
   weapons: WeaponDefinition[];
   initialWeaponId: WeaponId;
   armorTier: ArmorTier;
+  dummyFireMode: DummyFireMode;
   settings: UserSettings;
   onChangeArmor: (tier: ArmorTier) => void;
+  onChangeDummyFireMode: (mode: DummyFireMode) => void;
   onChangeWeapon: (weaponId: WeaponId) => void;
   onOpenSettings: () => void;
   onOpenKeybinds: () => void;
@@ -96,6 +99,21 @@ const INITIAL_HUD: LiveHudState = {
   },
   wallBounces: 0,
   wallClimbStamina: 1,
+  playerCombat: {
+    enabled: false,
+    fireMode: 'normal',
+    shield: 100,
+    maxShield: 100,
+    health: 100,
+    maxHealth: 100,
+    deaths: 0,
+    damageTaken: 0,
+    isRegenerating: false,
+    isKnocked: false,
+    damageFlash: 0,
+    damageFlashKind: 'shield',
+    damageIndicator: null,
+  },
 };
 
 export const TrainingArena: React.FC<Props> = ({
@@ -103,8 +121,10 @@ export const TrainingArena: React.FC<Props> = ({
   weapons,
   initialWeaponId,
   armorTier,
+  dummyFireMode,
   settings,
   onChangeArmor,
+  onChangeDummyFireMode,
   onChangeWeapon,
   onOpenSettings,
   onOpenKeybinds,
@@ -123,6 +143,11 @@ export const TrainingArena: React.FC<Props> = ({
     ammo: initialWeapon.magSize,
     magSize: initialWeapon.magSize,
     timeRemaining: MODES[modeId].durationSec,
+    playerCombat: {
+      ...INITIAL_HUD.playerCombat,
+      enabled: dummyFireMode !== 'off',
+      fireMode: dummyFireMode,
+    },
   });
   const [isLocked, setIsLocked] = useState(false);
 
@@ -141,6 +166,7 @@ export const TrainingArena: React.FC<Props> = ({
       weapons,
       initialWeaponId,
       armorTier,
+      dummyFireMode,
       settings,
       {
         onHudUpdate: (state) => setHud(state),
@@ -169,6 +195,10 @@ export const TrainingArena: React.FC<Props> = ({
   useEffect(() => {
     engineRef.current?.setArmorTier(armorTier);
   }, [armorTier]);
+
+  useEffect(() => {
+    engineRef.current?.setDummyFireMode(dummyFireMode);
+  }, [dummyFireMode]);
 
   const handleLockClick = () => {
     engineRef.current?.requestLock();
@@ -323,6 +353,52 @@ export const TrainingArena: React.FC<Props> = ({
         />
       )}
 
+      {/* Full-screen Incoming Damage Vignette */}
+      {isLocked &&
+        hud.playerCombat.enabled &&
+        hud.playerCombat.damageFlash > 0 && (
+          <div
+            className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-75"
+            style={{
+              opacity: hud.playerCombat.damageFlash,
+              boxShadow:
+                hud.playerCombat.damageFlashKind === 'crack'
+                  ? 'inset 0 0 110px 28px rgba(34,211,238,0.55), inset 0 0 170px 44px rgba(168,85,247,0.45)'
+                  : hud.playerCombat.damageFlashKind === 'shield'
+                    ? 'inset 0 0 95px 20px rgba(168,85,247,0.42)'
+                    : 'inset 0 0 120px 30px rgba(244,63,94,0.58)',
+            }}
+          />
+        )}
+
+      {/* Directional Damage Indicator Arc around Crosshair */}
+      {isLocked &&
+        hud.playerCombat.enabled &&
+        hud.playerCombat.damageIndicator && (
+          <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center">
+            <svg
+              viewBox="0 0 120 120"
+              className="h-36 w-36"
+              style={{
+                opacity: hud.playerCombat.damageIndicator.alpha,
+                transform: `rotate(${hud.playerCombat.damageIndicator.angleDeg}deg)`,
+              }}
+            >
+              <path
+                d="M 38 14 A 50 50 0 0 1 82 14"
+                fill="none"
+                stroke={
+                  hud.playerCombat.damageIndicator.isShield
+                    ? '#c084fc'
+                    : '#f43f5e'
+                }
+                strokeWidth="5"
+                strokeLinecap="round"
+              />
+            </svg>
+          </div>
+        )}
+
       {isLocked && settings.showDamageNumbers && (
         <div className="pointer-events-none fixed inset-0 z-20 overflow-hidden">
           {hud.damagePopups.map((p) => (
@@ -365,6 +441,20 @@ export const TrainingArena: React.FC<Props> = ({
             >
               {armorCfg.label}
             </span>
+            {hud.playerCombat.enabled && (
+              <>
+                <span className="text-slate-600">|</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-wider ${
+                    hud.playerCombat.fireMode === 'hard'
+                      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                      : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                  }`}
+                >
+                  反撃: {hud.playerCombat.fireMode === 'hard' ? 'HARD' : 'NORMAL'}
+                </span>
+              </>
+            )}
           </div>
           <div className="flex items-center gap-2 px-1 font-mono-num text-[11px] text-slate-400">
             <span>{hud.fps} FPS</span>
@@ -478,64 +568,141 @@ export const TrainingArena: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Bottom-Left: Recoil Smoothing Telemetry */}
-      {settings.showRecoilGraph && (
-        <div className="pointer-events-none fixed bottom-5 left-5 z-20 flex items-end gap-3">
-          <div className="rounded-lg border border-slate-700/75 bg-[#0b0f18]/85 p-3 backdrop-blur-sm w-56">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="flex items-center gap-1 font-display font-semibold tracking-wider text-slate-200">
-                <Zap
-                  className={`h-3.5 w-3.5 ${
-                    isSmoothingLit ? 'text-[#00f5d4]' : 'text-slate-500'
+      {/* Bottom-Left: Player Evo Shield / HP & Recoil Smoothing Telemetry */}
+      {(hud.playerCombat.enabled || settings.showRecoilGraph) && (
+        <div className="pointer-events-none fixed bottom-5 left-5 z-20 flex flex-col items-start gap-2">
+          {hud.playerCombat.enabled && (
+            <div className="w-56 rounded-lg border border-slate-700/80 bg-[#0b0f18]/88 px-3 py-2.5 backdrop-blur-sm">
+              <div className="flex items-center justify-between text-[10px] font-bold tracking-wider">
+                <span className="flex items-center gap-1.5 text-purple-300">
+                  <Shield className="h-3.5 w-3.5 text-purple-400" />
+                  <span>SHIELD / HP</span>
+                  {hud.playerCombat.isRegenerating && (
+                    <span className="rounded bg-emerald-500/20 px-1 py-0.2 text-[9px] text-emerald-300 border border-emerald-400/40">
+                      REGEN
+                    </span>
+                  )}
+                  {hud.playerCombat.isKnocked && (
+                    <span className="rounded bg-rose-500/25 px-1 py-0.2 text-[9px] text-rose-300 animate-pulse">
+                      KNOCKED
+                    </span>
+                  )}
+                </span>
+                <span className="font-mono-num text-slate-200">
+                  {hud.playerCombat.shield} / {hud.playerCombat.health}
+                  {hud.playerCombat.deaths > 0 && (
+                    <span className="ml-1.5 text-[9px] text-rose-300">
+                      DOWN {hud.playerCombat.deaths}
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              {/* 4-segment Purple Evo Shield */}
+              <div className="mt-1.5 grid grid-cols-4 gap-1">
+                {[0, 1, 2, 3].map((seg) => {
+                  const segFill = Math.max(
+                    0,
+                    Math.min(1, (hud.playerCombat.shield - seg * 25) / 25)
+                  );
+                  return (
+                    <div
+                      key={seg}
+                      className="h-2 overflow-hidden rounded-[2px] bg-slate-800"
+                    >
+                      <div
+                        className="h-full bg-purple-400 transition-all duration-75"
+                        style={{ width: `${Math.round(segFill * 100)}%` }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* White Player Health Bar */}
+              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-[2px] bg-slate-800">
+                <div
+                  className={`h-full transition-all duration-75 ${
+                    hud.playerCombat.health <= 30
+                      ? 'bg-rose-400'
+                      : 'bg-slate-100'
                   }`}
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        (hud.playerCombat.health /
+                          hud.playerCombat.maxHealth) *
+                          100
+                      )
+                    )}%`,
+                  }}
                 />
-                RECOIL SMOOTHING
-              </span>
-              <span
-                className={`font-mono-num font-bold ${
-                  isSmoothingLit ? 'text-[#00f5d4]' : 'text-slate-400'
-                }`}
-              >
-                {settings.recoilEnabled && settings.recoilSmoothingEnabled
-                  ? `${smoothingPct}%`
-                  : 'OFF'}
-              </span>
+              </div>
             </div>
+          )}
 
-            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full transition-all duration-75"
-                style={{
-                  width: `${
+          {settings.showRecoilGraph && (
+            <div className="flex items-end gap-3">
+              <div className="rounded-lg border border-slate-700/75 bg-[#0b0f18]/85 p-3 backdrop-blur-sm w-56">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="flex items-center gap-1 font-display font-semibold tracking-wider text-slate-200">
+                    <Zap
+                      className={`h-3.5 w-3.5 ${
+                        isSmoothingLit ? 'text-[#00f5d4]' : 'text-slate-500'
+                      }`}
+                    />
+                    RECOIL SMOOTHING
+                  </span>
+                  <span
+                    className={`font-mono-num font-bold ${
+                      isSmoothingLit ? 'text-[#00f5d4]' : 'text-slate-400'
+                    }`}
+                  >
+                    {settings.recoilEnabled && settings.recoilSmoothingEnabled
+                      ? `${smoothingPct}%`
+                      : 'OFF'}
+                  </span>
+                </div>
+
+                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full transition-all duration-75"
+                    style={{
+                      width: `${
+                        settings.recoilEnabled &&
+                        settings.recoilSmoothingEnabled
+                          ? smoothingPct
+                          : 0
+                      }%`,
+                      backgroundColor: isSmoothingLit ? '#00f5d4' : '#38bdf8',
+                    }}
+                  />
+                </div>
+
+                <div className="mt-1.5 flex items-center justify-between font-mono-num text-[10px] text-slate-400">
+                  <span>YAW {hud.yawSpeedDegPerSec.toFixed(1)}°/s</span>
+                  <span>
+                    {isSmoothingLit
+                      ? 'BEAM ACTIVE'
+                      : `閾値 ${activeWeapon.smoothingMinDegPerSec}°/s`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="hidden lg:block rounded-lg border border-slate-700/75 bg-[#0b0f18]/85 p-2 backdrop-blur-sm">
+                <RecoilPatternPreview
+                  weapon={activeWeapon}
+                  recoilSmoothingEnabled={
                     settings.recoilEnabled && settings.recoilSmoothingEnabled
-                      ? smoothingPct
-                      : 0
-                  }%`,
-                  backgroundColor: isSmoothingLit ? '#00f5d4' : '#38bdf8',
-                }}
-              />
+                  }
+                  activeShotIndex={hud.recoilShotIndex - 1}
+                  compact
+                />
+              </div>
             </div>
-
-            <div className="mt-1.5 flex items-center justify-between font-mono-num text-[10px] text-slate-400">
-              <span>YAW {hud.yawSpeedDegPerSec.toFixed(1)}°/s</span>
-              <span>
-                {isSmoothingLit
-                  ? 'BEAM ACTIVE'
-                  : `閾値 ${activeWeapon.smoothingMinDegPerSec}°/s`}
-              </span>
-            </div>
-          </div>
-
-          <div className="hidden lg:block rounded-lg border border-slate-700/75 bg-[#0b0f18]/85 p-2 backdrop-blur-sm">
-            <RecoilPatternPreview
-              weapon={activeWeapon}
-              recoilSmoothingEnabled={
-                settings.recoilEnabled && settings.recoilSmoothingEnabled
-              }
-              activeShotIndex={hud.recoilShotIndex - 1}
-              compact
-            />
-          </div>
+          )}
         </div>
       )}
 
@@ -753,12 +920,12 @@ export const TrainingArena: React.FC<Props> = ({
 
         {modeId === 'firing_range' && (
           <div className="text-[10px] text-slate-400 bg-[#0b0f18]/75 px-2.5 py-1 rounded border border-slate-800">
-            左の壁で弾痕確認 · [{formatKeyCode(kb.clearWall)}] 壁クリア · [1-0] 武器切替 · [ESC] メニュー
+            左の壁で弾痕確認 · 右奥の赤ダミーが反撃 · [{formatKeyCode(kb.clearWall)}] 壁クリア · [1-0] 武器切替 · [ESC] メニュー
           </div>
         )}
         {modeId === 'movement_gym' && (
           <div className="text-[10px] text-amber-200/90 bg-[#0b0f18]/80 px-2.5 py-1 rounded border border-amber-500/30">
-            中央: 低/中/高ボックス · 左: ギャップ越え · 左奥: 3.4m/4.4mよじ登りタワー · 右＆奥: 壁ジャンプ＆登攀ウォール · ダミー
+            中央: 低/中/高ボックス · 左: ギャップ越え · 左奥: 3.4m/4.4mよじ登りタワー · 右＆奥: 壁ジャンプ＆登攀ウォール · 赤ダミーが反撃
           </div>
         )}
       </div>
@@ -846,7 +1013,7 @@ export const TrainingArena: React.FC<Props> = ({
                       key={a.tier}
                       type="button"
                       onClick={() => onChangeArmor(a.tier)}
-                      className={`flex items-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition border ${
+                      className={`flex items-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition border cursor-pointer ${
                         armorTier === a.tier
                           ? 'bg-slate-800 text-white border-slate-500'
                           : 'bg-slate-900 text-slate-400 border-transparent hover:bg-slate-800'
@@ -859,6 +1026,49 @@ export const TrainingArena: React.FC<Props> = ({
                       <span className="truncate">{a.totalHp} HP</span>
                     </button>
                   ))}
+                </div>
+
+                <div className="mt-2.5 pt-2.5 border-t border-slate-800">
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-rose-300">
+                    ダミー反撃（射撃ダミー）
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        {
+                          mode: 'off',
+                          label: 'OFF',
+                          activeCls:
+                            'border-slate-500 bg-slate-800 text-white',
+                        },
+                        {
+                          mode: 'normal',
+                          label: 'NORMAL',
+                          activeCls:
+                            'border-amber-400/80 bg-amber-500/20 text-amber-200',
+                        },
+                        {
+                          mode: 'hard',
+                          label: 'HARD',
+                          activeCls:
+                            'border-rose-500/80 bg-rose-500/20 text-rose-200',
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() => onChangeDummyFireMode(opt.mode)}
+                        className={`rounded border px-1.5 py-1 text-[10px] font-bold tracking-wider transition cursor-pointer ${
+                          dummyFireMode === opt.mode
+                            ? opt.activeCls
+                            : 'border-slate-800 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

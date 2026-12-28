@@ -18,6 +18,7 @@ export interface RecoilStep {
 }
 
 export type ArmorTier = 'white' | 'blue' | 'purple' | 'red';
+export type DummyFireMode = 'off' | 'normal' | 'hard';
 
 export type AdsMode = 'hold' | 'toggle';
 export type DamageNumberMode = 'stacking' | 'floating';
@@ -170,6 +171,26 @@ export interface DamagePopup {
   shieldCrack?: boolean;
 }
 
+export interface PlayerCombatHudState {
+  enabled: boolean;
+  fireMode: DummyFireMode;
+  shield: number;
+  maxShield: number;
+  health: number;
+  maxHealth: number;
+  deaths: number;
+  damageTaken: number;
+  isRegenerating: boolean;
+  isKnocked: boolean;
+  damageFlash: number; // 0..1
+  damageFlashKind: 'shield' | 'flesh' | 'crack';
+  damageIndicator: {
+    angleDeg: number;
+    alpha: number;
+    isShield: boolean;
+  } | null;
+}
+
 export interface LiveHudState {
   timeRemaining: number;
   elapsedSec: number;
@@ -216,6 +237,7 @@ export interface LiveHudState {
   superglide: SuperglideHudState;
   wallBounces: number;
   wallClimbStamina: number;
+  playerCombat: PlayerCombatHudState;
 }
 
 export interface SessionResult {

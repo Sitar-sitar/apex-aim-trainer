@@ -10,6 +10,7 @@ import {
 import type {
   ArmorTier,
   DamagePopup,
+  DummyFireMode,
   LiveHudState,
   ModeId,
   MovementState,
@@ -88,6 +89,7 @@ type TargetBehavior =
   | 'mid_tracking'
   | 'flick_switch'
   | 'aerial_arc'
+  | 'combat_shooter'
   | 'static';
 
 interface TargetEntity {
@@ -103,6 +105,9 @@ interface TargetEntity {
   hpBarGroup: THREE.Group;
   shieldFill: THREE.Mesh;
   healthFill: THREE.Mesh;
+  weaponGroup: THREE.Group;
+  muzzleMesh: THREE.Mesh;
+  muzzleMat: THREE.MeshBasicMaterial;
   shield: number;
   maxShield: number;
   health: number;
@@ -125,6 +130,23 @@ interface TargetEntity {
   aerialPhase: 'pad' | 'lift';
   aerialTimer: number;
   liftHoverTimer: number;
+  canShoot: boolean;
+  fireState: 'cooldown' | 'windup' | 'burst';
+  fireTimer: number;
+  burstShotsLeft: number;
+  shotIntervalTimer: number;
+  muzzleFlash: number;
+  aimPos: THREE.Vector3;
+}
+
+interface EnemyProjectile {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  prevPos: THREE.Vector3;
+  vel: THREE.Vector3;
+  damage: number;
+  life: number;
+  sourcePos: THREE.Vector3;
 }
 
 interface TracerBeam {
@@ -316,6 +338,29 @@ export class AimEngine {
     { total: number; lastTime: number; isHead: boolean; color: string; popupId: number }
   >();
 
+  // Enemy combat & shooting dummy state
+  private dummyFireMode: DummyFireMode;
+  private enemyProjectiles: EnemyProjectile[] = [];
+  private enemyBoltGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.72, 6);
+  private enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff4d4d });
+  private losRaycaster = new THREE.Raycaster();
+
+  private playerShield = 100;
+  private playerMaxShield = 100;
+  private playerHealth = 100;
+  private playerMaxHealth = 100;
+  private playerRegenDelay = 0;
+  private playerIsRegenerating = false;
+  private playerDeaths = 0;
+  private playerDamageTaken = 0;
+  private playerInvulnTimer = 1.2;
+  private playerRespawnTimer = 0;
+  private damageFlashTimer = 0;
+  private damageFlashKind: 'shield' | 'flesh' | 'crack' = 'shield';
+  private damageIndicatorAngleDeg = 0;
+  private damageIndicatorTimer = 0;
+  private damageIndicatorIsShield = true;
+
   // Loop & timing
   private rafId: number | null = null;
   private lastFrameTime = performance.now();
@@ -331,6 +376,7 @@ export class AimEngine {
     weapons: WeaponDefinition[],
     weaponId: WeaponId,
     armorTier: ArmorTier,
+    dummyFireMode: DummyFireMode,
     settings: UserSettings,
     callbacks: AimEngineCallbacks
   ) {
@@ -340,10 +386,12 @@ export class AimEngine {
     const initialWeapon = getWeaponOrFallback(weapons, weaponId);
     this.weaponId = initialWeapon.id;
     this.armorTier = armorTier;
+    this.dummyFireMode = dummyFireMode;
     this.settings = { ...settings, keybinds: { ...settings.keybinds } };
     this.callbacks = callbacks;
     this.sound.setVolume(settings.soundVolume);
     this.ammo = initialWeapon.magSize;
+    this.enemyBoltGeo.rotateX(Math.PI / 2);
 
     // Renderer
     this.renderer = new THREE.WebGLRenderer({
@@ -471,6 +519,71 @@ export class AimEngine {
     this.showBanner(`アーマー変更: ${cfg.label}`, 'info');
   }
 
+  public setDummyFireMode(mode: DummyFireMode) {
+    if (this.dummyFireMode === mode) return;
+    const prev = this.dummyFireMode;
+    this.dummyFireMode = mode;
+    this.syncTargetArmaments();
+    if (mode === 'off') {
+      this.clearEnemyProjectiles();
+      this.playerIsRegenerating = false;
+      this.damageFlashTimer = 0;
+      this.damageIndicatorTimer = 0;
+    } else if (prev === 'off') {
+      this.playerShield = this.playerMaxShield;
+      this.playerHealth = this.playerMaxHealth;
+      this.playerRegenDelay = 0;
+      this.playerIsRegenerating = false;
+      this.playerRespawnTimer = 0;
+      this.playerInvulnTimer = 1.0;
+    }
+    const label =
+      mode === 'off' ? 'OFF' : mode === 'normal' ? 'NORMAL' : 'HARD';
+    this.showBanner(`ダミー反撃: ${label}`, mode === 'off' ? 'info' : 'crack');
+    this.emitHud();
+  }
+
+  private shouldTargetShoot(behavior: TargetBehavior): boolean {
+    if (this.dummyFireMode === 'off') return false;
+    if (this.modeId === 'firing_range') {
+      return (
+        behavior === 'combat_shooter' ||
+        (this.dummyFireMode === 'hard' && behavior === 'close_strafe')
+      );
+    }
+    if (this.modeId === 'movement_gym') {
+      return behavior === 'combat_shooter';
+    }
+    return true;
+  }
+
+  private syncTargetArmaments() {
+    for (const t of this.targets) {
+      const armed = this.shouldTargetShoot(t.behavior);
+      t.canShoot = armed;
+      t.weaponGroup.visible = armed;
+      if (!armed) {
+        t.fireState = 'cooldown';
+        t.fireTimer = 1.0 + Math.random() * 0.7;
+        t.burstShotsLeft = 0;
+        t.muzzleFlash = 0;
+        t.muzzleMesh.visible = false;
+      }
+      const isCrimson =
+        t.behavior === 'combat_shooter' || (armed && this.dummyFireMode !== 'off');
+      t.visorMat.color.setHex(isCrimson ? 0xf43f5e : 0xfef08a);
+      t.visorMat.emissive.setHex(isCrimson ? 0xe11d48 : 0xfacc15);
+      t.visorMat.emissiveIntensity = isCrimson ? 0.95 : 0.8;
+    }
+  }
+
+  private clearEnemyProjectiles() {
+    for (const p of this.enemyProjectiles) {
+      this.scene.remove(p.mesh);
+    }
+    this.enemyProjectiles = [];
+  }
+
   public setWeapon(weaponId: WeaponId) {
     const next = getWeaponOrFallback(this.weapons, weaponId);
     if (this.weaponId === next.id) return;
@@ -595,6 +708,17 @@ export class AimEngine {
     this.cameraRoll = 0;
     this.yaw = 0;
     this.pitch = 0;
+    this.playerShield = this.playerMaxShield;
+    this.playerHealth = this.playerMaxHealth;
+    this.playerRegenDelay = 0;
+    this.playerIsRegenerating = false;
+    this.playerDeaths = 0;
+    this.playerDamageTaken = 0;
+    this.playerInvulnTimer = 1.2;
+    this.playerRespawnTimer = 0;
+    this.damageFlashTimer = 0;
+    this.damageIndicatorTimer = 0;
+    this.clearEnemyProjectiles();
     this.damagePopups = [];
     this.stackingDamage.clear();
     this.clearTargets();
@@ -626,6 +750,9 @@ export class AimEngine {
     if (document.pointerLockElement === this.renderer.domElement) {
       document.exitPointerLock();
     }
+    this.clearEnemyProjectiles();
+    this.enemyBoltGeo.dispose();
+    this.enemyBoltMat.dispose();
     this.decalGeo.dispose();
     this.decalMatRaw.dispose();
     this.decalMatSmooth.dispose();
@@ -1074,13 +1201,14 @@ export class AimEngine {
     } else if (this.modeId === 'aerial_arc') {
       this.createTarget('aerial_arc', 0, -13.0);
     } else if (this.modeId === 'movement_gym') {
-      this.createTarget('close_strafe', 0, -16.8);
+      this.createTarget('combat_shooter', 0, -16.8);
       this.createTarget('static', 15.8, -9.5);
     } else {
       this.createTarget('close_strafe', -3.5, -5.0);
       this.createTarget('mid_tracking', 1.5, -19.5);
       this.createTarget('aerial_arc', 9.0, -13.0);
       this.createTarget('static', -7.8, -9.5);
+      this.createTarget('combat_shooter', 4.8, -9.5);
     }
   }
 
@@ -1091,6 +1219,10 @@ export class AimEngine {
   ): TargetEntity {
     const id = this.nextTargetId++;
     const armorCfg = ARMOR_TIERS[this.armorTier];
+    const canShoot = this.shouldTargetShoot(behavior);
+    const isCrimson =
+      behavior === 'combat_shooter' ||
+      (canShoot && this.dummyFireMode !== 'off');
 
     const group = new THREE.Group();
     const bodyRoot = new THREE.Group();
@@ -1109,9 +1241,9 @@ export class AimEngine {
       metalness: 0.45,
     });
     const visorMat = new THREE.MeshStandardMaterial({
-      color: 0xfef08a,
-      emissive: 0xfacc15,
-      emissiveIntensity: 0.8,
+      color: isCrimson ? 0xf43f5e : 0xfef08a,
+      emissive: isCrimson ? 0xe11d48 : 0xfacc15,
+      emissiveIntensity: isCrimson ? 0.95 : 0.8,
       roughness: 0.2,
     });
 
@@ -1156,7 +1288,55 @@ export class AimEngine {
     headMesh.position.set(0, 1.68, 0);
     headMesh.userData = { targetId: id, isHead: true };
 
-    bodyRoot.add(leftLeg, rightLeg, torso, chestPlate, leftArm, rightArm, headMesh);
+    // Sleek 3D enemy rifle group (nested in bodyRoot so non-recursive player raycasts skip it)
+    const weaponGroup = new THREE.Group();
+    const gunBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.45,
+      metalness: 0.72,
+    });
+    const gunRailMat = new THREE.MeshStandardMaterial({
+      color: 0xf43f5e,
+      emissive: 0xf43f5e,
+      emissiveIntensity: 0.75,
+      roughness: 0.3,
+    });
+    const receiver = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.11, 0.56),
+      gunBodyMat
+    );
+    receiver.position.set(0.3, 1.18, 0.3);
+    const barrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.02, 0.24, 8),
+      gunBodyMat
+    );
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0.3, 1.19, 0.64);
+    const rail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.09, 0.028, 0.42),
+      gunRailMat
+    );
+    rail.position.set(0.3, 1.24, 0.3);
+    const muzzleMat = new THREE.MeshBasicMaterial({ color: 0xff6b4a });
+    const muzzleMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.075, 10, 8),
+      muzzleMat
+    );
+    muzzleMesh.position.set(0.3, 1.19, 0.78);
+    muzzleMesh.visible = false;
+    weaponGroup.add(receiver, barrel, rail, muzzleMesh);
+    weaponGroup.visible = canShoot;
+
+    bodyRoot.add(
+      leftLeg,
+      rightLeg,
+      torso,
+      chestPlate,
+      leftArm,
+      rightArm,
+      headMesh,
+      weaponGroup
+    );
 
     const hpBarGroup = new THREE.Group();
     hpBarGroup.position.set(0, 2.15, 0);
@@ -1199,6 +1379,9 @@ export class AimEngine {
       hpBarGroup,
       shieldFill,
       healthFill,
+      weaponGroup,
+      muzzleMesh,
+      muzzleMat,
       shield: armorCfg.shieldHp,
       maxShield: armorCfg.shieldHp,
       health: armorCfg.healthHp,
@@ -1212,11 +1395,13 @@ export class AimEngine {
       strafeSpeed:
         behavior === 'close_strafe'
           ? 4.6
-          : behavior === 'mid_tracking'
-            ? 5.2
-            : behavior === 'flick_switch'
-              ? 2.8
-              : 0,
+          : behavior === 'combat_shooter'
+            ? 4.4
+            : behavior === 'mid_tracking'
+              ? 5.2
+              : behavior === 'flick_switch'
+                ? 2.8
+                : 0,
       dirTimer: 0.45 + Math.random() * 0.65,
       microStrafeCount: 0,
       crouchTimer: 0.7 + Math.random() * 1.1,
@@ -1228,6 +1413,13 @@ export class AimEngine {
       aerialPhase: 'pad',
       aerialTimer: 0.4,
       liftHoverTimer: 0,
+      canShoot,
+      fireState: 'cooldown',
+      fireTimer: 1.1 + Math.random() * 0.9,
+      burstShotsLeft: 0,
+      shotIntervalTimer: 0,
+      muzzleFlash: 0,
+      aimPos: this.playerPos.clone(),
     };
 
     this.targets.push(entity);
@@ -1260,6 +1452,20 @@ export class AimEngine {
       t.vel.set(0, 0, 0);
       t.strafeDir = Math.random() < 0.5 ? -1 : 1;
       t.dirTimer = 0.4 + Math.random() * 0.55;
+      t.microStrafeCount = 0;
+    } else if (t.behavior === 'combat_shooter') {
+      if (this.modeId === 'movement_gym') {
+        const z = -17.4 + Math.random() * 1.4;
+        t.pos.set((Math.random() - 0.5) * 11, 0, z);
+        t.baseZ = z;
+      } else {
+        const z = -10.8 + Math.random() * 2.4;
+        t.pos.set(2.0 + Math.random() * 5.6, 0, z);
+        t.baseZ = z;
+      }
+      t.vel.set(0, 0, 0);
+      t.strafeDir = Math.random() < 0.5 ? -1 : 1;
+      t.dirTimer = 0.45 + Math.random() * 0.55;
       t.microStrafeCount = 0;
     } else if (t.behavior === 'mid_tracking') {
       const z = -18 - Math.random() * 6;
@@ -1295,6 +1501,13 @@ export class AimEngine {
         t.liftHoverTimer = 0;
       }
     }
+    t.fireState = 'cooldown';
+    t.fireTimer = 0.9 + Math.random() * 0.65;
+    t.burstShotsLeft = 0;
+    t.shotIntervalTimer = 0;
+    t.muzzleFlash = 0;
+    t.muzzleMesh.visible = false;
+    t.aimPos.copy(this.playerPos);
     t.group.position.copy(t.pos);
     this.updateTargetBars(t);
   }
@@ -2097,6 +2310,9 @@ export class AimEngine {
       this.wallClimbStepTimer = 0;
       this.wallClimbExhaustedThisAir = false;
       this.tapStrafeFeedbackTimer = 0;
+      this.damageFlashTimer = 0;
+      this.damageIndicatorTimer = 0;
+      this.clearEnemyProjectiles();
       this.lastYawDelta = 0;
       this.lastDirPress = null;
       this.activeInputs.clear();
@@ -2504,6 +2720,12 @@ export class AimEngine {
         if (target.firstHitTimeMs !== null) {
           this.ttkListMs.push(Math.max(50, nowMs - target.firstHitTimeMs));
         }
+        if (target.canShoot && this.dummyFireMode !== 'off') {
+          this.playerShield = Math.min(
+            this.playerMaxShield,
+            this.playerShield + 50
+          );
+        }
         this.sound.playKill(isOneClip);
         this.respawnTarget(target);
       } else {
@@ -2686,6 +2908,7 @@ export class AimEngine {
       this.updatePlayerMovement(dt);
       this.updateWeaponState(dt);
       this.updateTargets(dt);
+      this.updateEnemyCombat(dt);
       this.updateSessionTimer(dt);
     }
 
@@ -3497,8 +3720,19 @@ export class AimEngine {
    * and crouch-speed coupling.
    */
   private updateTargets(dt: number) {
+    const isHard = this.dummyFireMode === 'hard';
+    const crouching = this.isCrouchingEffective();
+    const desiredAim = new THREE.Vector3(
+      this.playerPos.x,
+      this.jumpOffsetY + (crouching || this.isSliding ? 0.72 : 1.18),
+      this.playerPos.z
+    );
+    const anotherFlickShooterActive =
+      this.modeId === 'flick_switch' &&
+      this.targets.some((o) => o.fireState === 'windup' || o.fireState === 'burst');
+
     for (const t of this.targets) {
-      if (t.behavior === 'close_strafe') {
+      if (t.behavior === 'close_strafe' || t.behavior === 'combat_shooter') {
         t.dirTimer -= dt;
         if (t.dirTimer <= 0) {
           t.strafeDir = -t.strafeDir;
@@ -3506,7 +3740,7 @@ export class AimEngine {
             // Short unpredictable micro-strafes (0.20-0.34s)
             t.microStrafeCount--;
             t.strafeSpeed = 4.3 + Math.random() * 0.9;
-            t.dirTimer = 0.20 + Math.random() * 0.14;
+            t.dirTimer = 0.2 + Math.random() * 0.14;
           } else if (Math.random() < 0.35) {
             // Trigger 2-3 rapid micro-strafes
             t.microStrafeCount = 1 + Math.floor(Math.random() * 2);
@@ -3521,8 +3755,15 @@ export class AimEngine {
             t.zWeaveDir = -t.zWeaveDir;
           }
         }
-        if (t.pos.x < -7.5) t.strafeDir = 1;
-        if (t.pos.x > 7.5) t.strafeDir = -1;
+        if (t.behavior === 'combat_shooter') {
+          const minX = this.modeId === 'movement_gym' ? -6.0 : 1.5;
+          const maxX = this.modeId === 'movement_gym' ? 6.0 : 8.2;
+          if (t.pos.x < minX) t.strafeDir = 1;
+          if (t.pos.x > maxX) t.strafeDir = -1;
+        } else {
+          if (t.pos.x < -7.5) t.strafeDir = 1;
+          if (t.pos.x > 7.5) t.strafeDir = -1;
+        }
         if (t.pos.z < t.baseZ - 1.3) t.zWeaveDir = 1;
         if (t.pos.z > t.baseZ + 1.3) t.zWeaveDir = -1;
 
@@ -3531,8 +3772,8 @@ export class AimEngine {
         if (t.crouchTimer <= 0) {
           t.isCrouching = !t.isCrouching;
           t.crouchTimer = t.isCrouching
-            ? 0.20 + Math.random() * 0.30
-            : 0.60 + Math.random() * 1.15;
+            ? 0.2 + Math.random() * 0.3
+            : 0.6 + Math.random() * 1.15;
         }
         t.crouchAmount +=
           ((t.isCrouching ? 1 : 0) - t.crouchAmount) * Math.min(1, 18 * dt);
@@ -3633,7 +3874,297 @@ export class AimEngine {
       t.group.position.copy(t.pos);
       t.group.lookAt(this.playerPos.x, t.pos.y, this.playerPos.z);
       t.hpBarGroup.lookAt(this.camera.position);
+
+      // Armed dummy shooting AI (with reaction lag, cover LOS, telegraph windup & dodgeable bolts)
+      if (t.canShoot && this.dummyFireMode !== 'off' && this.playerRespawnTimer <= 0) {
+        t.group.updateMatrixWorld(true);
+        const muzzlePos = new THREE.Vector3();
+        t.muzzleMesh.getWorldPosition(muzzlePos);
+
+        const lagAlpha = Math.min(1, dt * (isHard ? 6.8 : 4.6));
+        t.aimPos.lerp(desiredAim, lagAlpha);
+
+        const toPlayer = desiredAim.clone().sub(muzzlePos);
+        const distToPlayer = toPlayer.length();
+        let hasLos = distToPlayer > 0.6;
+        if (hasLos && this.boxMeshes.length > 0) {
+          this.losRaycaster.set(muzzlePos, toPlayer.normalize());
+          this.losRaycaster.far = distToPlayer;
+          hasLos =
+            this.losRaycaster.intersectObjects(this.boxMeshes, false).length === 0;
+        }
+
+        if (t.muzzleFlash > 0) {
+          t.muzzleFlash = Math.max(0, t.muzzleFlash - dt);
+        }
+
+        if (!hasLos) {
+          if (t.fireState === 'windup' || t.fireState === 'burst') {
+            t.fireState = 'cooldown';
+            t.fireTimer = Math.max(t.fireTimer, 0.35);
+            t.burstShotsLeft = 0;
+          } else {
+            t.fireTimer = Math.max(0.15, t.fireTimer - dt * 0.4);
+          }
+          t.muzzleMesh.visible = t.muzzleFlash > 0;
+        } else if (t.fireState === 'cooldown') {
+          t.fireTimer -= dt;
+          if (
+            t.fireTimer <= 0 &&
+            !(this.modeId === 'flick_switch' && anotherFlickShooterActive)
+          ) {
+            t.fireState = 'windup';
+            t.fireTimer = isHard ? 0.18 : 0.28;
+          }
+          t.muzzleMesh.visible = t.muzzleFlash > 0;
+        } else if (t.fireState === 'windup') {
+          t.fireTimer -= dt;
+          const pulse = 0.9 + 0.5 * Math.sin(performance.now() * 0.045);
+          t.muzzleMesh.visible = true;
+          t.muzzleMat.color.setHex(0xfbbf24);
+          t.muzzleMesh.scale.setScalar(pulse);
+          if (t.fireTimer <= 0) {
+            t.fireState = 'burst';
+            t.burstShotsLeft = isHard
+              ? 9 + Math.floor(Math.random() * 4)
+              : 6 + Math.floor(Math.random() * 3);
+            t.shotIntervalTimer = 0;
+          }
+        } else {
+          t.shotIntervalTimer -= dt;
+          if (t.shotIntervalTimer <= 0 && t.burstShotsLeft > 0) {
+            this.spawnEnemyProjectile(t, muzzlePos, isHard);
+            this.sound.playEnemyShot(distToPlayer);
+            t.muzzleFlash = 0.055;
+            t.muzzleMat.color.setHex(0xff6b4a);
+            t.muzzleMesh.scale.setScalar(1.35);
+            t.burstShotsLeft--;
+            t.shotIntervalTimer = isHard ? 0.095 : 0.135;
+          }
+          t.muzzleMesh.visible = t.muzzleFlash > 0;
+          if (t.burstShotsLeft <= 0) {
+            t.fireState = 'cooldown';
+            t.fireTimer = isHard
+              ? 0.8 + Math.random() * 0.45
+              : 1.45 + Math.random() * 0.7;
+          }
+        }
+      } else {
+        t.muzzleFlash = 0;
+        t.muzzleMesh.visible = false;
+      }
     }
+  }
+
+  private spawnEnemyProjectile(
+    target: TargetEntity,
+    origin: THREE.Vector3,
+    isHard: boolean
+  ) {
+    const dir = target.aimPos.clone().sub(origin);
+    if (dir.lengthSq() < 0.0001) return;
+    dir.normalize();
+
+    const refUp = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(dir, refUp);
+    if (right.lengthSq() < 0.0001) right.set(1, 0, 0);
+    right.normalize();
+    const up = new THREE.Vector3().crossVectors(right, dir).normalize();
+
+    const spreadDeg = isHard ? 1.3 : 2.4;
+    const angle = Math.random() * Math.PI * 2;
+    const radius = Math.sqrt(Math.random()) * spreadDeg;
+    dir
+      .addScaledVector(right, Math.tan(Math.cos(angle) * radius * DEG2RAD))
+      .addScaledVector(up, Math.tan(Math.sin(angle) * radius * DEG2RAD))
+      .normalize();
+
+    const speed = isHard ? 58 : 42;
+    const vel = dir.clone().multiplyScalar(speed);
+    const mesh = new THREE.Mesh(this.enemyBoltGeo, this.enemyBoltMat);
+    mesh.position.copy(origin);
+    mesh.lookAt(origin.clone().add(dir));
+    this.scene.add(mesh);
+
+    this.enemyProjectiles.push({
+      mesh,
+      pos: origin.clone(),
+      prevPos: origin.clone(),
+      vel,
+      damage: isHard ? 16 : 12,
+      life: 1.8,
+      sourcePos: target.pos.clone(),
+    });
+  }
+
+  private updateEnemyCombat(dt: number) {
+    if (this.playerInvulnTimer > 0) {
+      this.playerInvulnTimer = Math.max(0, this.playerInvulnTimer - dt);
+    }
+    if (this.playerRespawnTimer > 0) {
+      this.playerRespawnTimer = Math.max(0, this.playerRespawnTimer - dt);
+    }
+    if (this.damageFlashTimer > 0) {
+      this.damageFlashTimer = Math.max(0, this.damageFlashTimer - dt);
+    }
+    if (this.damageIndicatorTimer > 0) {
+      this.damageIndicatorTimer = Math.max(0, this.damageIndicatorTimer - dt);
+    }
+
+    if (this.dummyFireMode !== 'off' && this.playerRespawnTimer <= 0) {
+      this.playerRegenDelay = Math.max(0, this.playerRegenDelay - dt);
+      if (
+        this.playerRegenDelay <= 0 &&
+        (this.playerHealth < this.playerMaxHealth ||
+          this.playerShield < this.playerMaxShield)
+      ) {
+        this.playerIsRegenerating = true;
+        if (this.playerHealth < this.playerMaxHealth) {
+          this.playerHealth = Math.min(
+            this.playerMaxHealth,
+            this.playerHealth + 45 * dt
+          );
+        } else {
+          this.playerShield = Math.min(
+            this.playerMaxShield,
+            this.playerShield + 55 * dt
+          );
+        }
+      } else {
+        this.playerIsRegenerating = false;
+      }
+    } else {
+      this.playerIsRegenerating = false;
+    }
+
+    const crouching = this.isCrouchingEffective();
+    const topY = this.jumpOffsetY + (crouching || this.isSliding ? 1.15 : 1.72);
+    const botY = this.jumpOffsetY + 0.05;
+
+    for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+      const p = this.enemyProjectiles[i];
+      p.prevPos.copy(p.pos);
+      p.pos.addScaledVector(p.vel, dt);
+      p.life -= dt;
+      p.mesh.position.copy(p.pos);
+
+      // Cover raycast against solid world boxes & walls
+      const stepVec = p.pos.clone().sub(p.prevPos);
+      const segLen = stepVec.length();
+      if (segLen > 0.001 && this.boxMeshes.length > 0) {
+        this.losRaycaster.set(p.prevPos, stepVec.normalize());
+        this.losRaycaster.far = segLen;
+        if (this.losRaycaster.intersectObjects(this.boxMeshes, false).length > 0) {
+          this.scene.remove(p.mesh);
+          this.enemyProjectiles.splice(i, 1);
+          continue;
+        }
+      }
+
+      // Dodgeable player capsule check
+      if (this.playerInvulnTimer <= 0 && this.playerRespawnTimer <= 0) {
+        const segDx = p.pos.x - p.prevPos.x;
+        const segDz = p.pos.z - p.prevPos.z;
+        const segLenSq = segDx * segDx + segDz * segDz;
+        const tProj =
+          segLenSq > 0.00001
+            ? Math.max(
+                0,
+                Math.min(
+                  1,
+                  ((this.playerPos.x - p.prevPos.x) * segDx +
+                    (this.playerPos.z - p.prevPos.z) * segDz) /
+                    segLenSq
+                )
+              )
+            : 0;
+        const closestX = p.prevPos.x + segDx * tProj;
+        const closestZ = p.prevPos.z + segDz * tProj;
+        const closestY = p.prevPos.y + (p.pos.y - p.prevPos.y) * tProj;
+        const horizDist = Math.hypot(
+          this.playerPos.x - closestX,
+          this.playerPos.z - closestZ
+        );
+        if (horizDist <= 0.36 && closestY >= botY && closestY <= topY) {
+          this.applyPlayerDamage(p.damage, p.sourcePos);
+          this.scene.remove(p.mesh);
+          this.enemyProjectiles.splice(i, 1);
+          continue;
+        }
+      }
+
+      if (p.life <= 0 || p.pos.y < 0.02) {
+        this.scene.remove(p.mesh);
+        this.enemyProjectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private applyPlayerDamage(dmg: number, sourcePos: THREE.Vector3) {
+    let rem = dmg;
+    const hadShield = this.playerShield > 0;
+    let shieldBroke = false;
+
+    if (this.playerShield > 0) {
+      if (rem >= this.playerShield) {
+        rem -= this.playerShield;
+        this.playerShield = 0;
+        shieldBroke = true;
+      } else {
+        this.playerShield -= rem;
+        rem = 0;
+      }
+    }
+    if (rem > 0) {
+      this.playerHealth = Math.max(0, this.playerHealth - rem);
+    }
+
+    this.playerDamageTaken += dmg;
+    this.playerRegenDelay = 3.0;
+    this.playerIsRegenerating = false;
+
+    // Relative shooter angle: 0° front, +90° right, -90° left, 180° behind
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+    const rgtX = Math.cos(this.yaw);
+    const rgtZ = -Math.sin(this.yaw);
+    const toSrcX = sourcePos.x - this.playerPos.x;
+    const toSrcZ = sourcePos.z - this.playerPos.z;
+    const fDot = toSrcX * fwdX + toSrcZ * fwdZ;
+    const rDot = toSrcX * rgtX + toSrcZ * rgtZ;
+    this.damageIndicatorAngleDeg = Math.atan2(rDot, fDot) * (180 / Math.PI);
+    this.damageIndicatorTimer = 0.78;
+    this.damageIndicatorIsShield = hadShield && !shieldBroke;
+
+    this.damageFlashTimer = shieldBroke ? 0.42 : 0.26;
+    this.damageFlashKind = shieldBroke
+      ? 'crack'
+      : hadShield
+        ? 'shield'
+        : 'flesh';
+
+    // Subtle tactile camera flinch
+    this.pitch = Math.min(Math.PI / 2 - 0.04, this.pitch + 0.011);
+    this.cameraRoll += (Math.random() < 0.5 ? -1 : 1) * 0.016;
+
+    const knocked = this.playerHealth <= 0;
+    if (knocked) {
+      this.playerDeaths++;
+      this.playerRespawnTimer = 1.15;
+      this.playerInvulnTimer = 2.6;
+      this.playerShield = this.playerMaxShield;
+      this.playerHealth = this.playerMaxHealth;
+      this.clearEnemyProjectiles();
+      for (const t of this.targets) {
+        t.fireState = 'cooldown';
+        t.fireTimer = Math.max(t.fireTimer, 1.4);
+        t.burstShotsLeft = 0;
+        t.muzzleMesh.visible = false;
+      }
+      this.showBanner('KNOCKED! — リスポーン中...', 'kill');
+    }
+
+    this.sound.playIncomingHit(hadShield && !shieldBroke, shieldBroke, knocked);
   }
 
   private updateVisuals(dt: number) {
@@ -3857,6 +4388,28 @@ export class AimEngine {
       },
       wallBounces: this.wallBounces,
       wallClimbStamina: this.wallClimbStamina,
+      playerCombat: {
+        enabled: this.dummyFireMode !== 'off',
+        fireMode: this.dummyFireMode,
+        shield: Math.round(this.playerShield),
+        maxShield: this.playerMaxShield,
+        health: Math.round(this.playerHealth),
+        maxHealth: this.playerMaxHealth,
+        deaths: this.playerDeaths,
+        damageTaken: Math.round(this.playerDamageTaken),
+        isRegenerating: this.playerIsRegenerating,
+        isKnocked: this.playerRespawnTimer > 0,
+        damageFlash: Math.min(1, this.damageFlashTimer / 0.32),
+        damageFlashKind: this.damageFlashKind,
+        damageIndicator:
+          this.damageIndicatorTimer > 0
+            ? {
+                angleDeg: this.damageIndicatorAngleDeg,
+                alpha: Math.min(1, this.damageIndicatorTimer / 0.45),
+                isShield: this.damageIndicatorIsShield,
+              }
+            : null,
+      },
     });
   }
 }

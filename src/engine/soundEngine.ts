@@ -408,4 +408,109 @@ export class SoundEngine {
     thump.start(now);
     thump.stop(now + 0.07);
   }
+
+  playEnemyShot(distance: number) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const atten = 1 / (1 + Math.max(0, distance) * 0.045);
+    const vol = this.volume * atten;
+    if (vol < 0.01) return;
+
+    // Distinct lower-pitched muffled enemy rifle crack
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(980, now);
+    bp.Q.setValueAtTime(1.1, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.16 * vol, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.08);
+
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.06);
+    oGain.gain.setValueAtTime(0.11 * vol, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(oGain);
+    oGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  playIncomingHit(isShield: boolean, shieldBroke: boolean, knocked: boolean) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const master = this.volume;
+
+    if (isShield) {
+      // Crisp electric shield impact thud + short zap
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(190, now + 0.07);
+      g.gain.setValueAtTime(0.2 * master, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2800, now);
+      bp.Q.setValueAtTime(2.0, now);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.12 * master, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      noise.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(ctx.destination);
+      noise.start(now);
+      noise.stop(now + 0.06);
+    } else {
+      // Punchy low dull flesh impact thud
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(165, now);
+      osc.frequency.exponentialRampToValueAtTime(58, now + 0.085);
+      g.gain.setValueAtTime(0.26 * master, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.095);
+    }
+
+    if (shieldBroke) {
+      this.playShieldCrack();
+    }
+
+    if (knocked) {
+      const kOsc = ctx.createOscillator();
+      const kGain = ctx.createGain();
+      kOsc.type = 'sawtooth';
+      kOsc.frequency.setValueAtTime(260, now);
+      kOsc.frequency.exponentialRampToValueAtTime(65, now + 0.28);
+      kGain.gain.setValueAtTime(0.22 * master, now);
+      kGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      kOsc.connect(kGain);
+      kGain.connect(ctx.destination);
+      kOsc.start(now);
+      kOsc.stop(now + 0.31);
+    }
+  }
 }
