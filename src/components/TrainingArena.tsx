@@ -95,6 +95,7 @@ const INITIAL_HUD: LiveHudState = {
     feedbackTimer: 0,
   },
   wallBounces: 0,
+  wallClimbStamina: 1,
 };
 
 export const TrainingArena: React.FC<Props> = ({
@@ -219,32 +220,36 @@ export const TrainingArena: React.FC<Props> = ({
       ? 'border-amber-300 bg-gradient-to-r from-amber-500/30 to-[#00f5d4]/30 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.45)]'
       : hud.movementState === 'wallbounce'
         ? 'border-fuchsia-300 bg-gradient-to-r from-purple-500/35 to-[#00f5d4]/25 text-fuchsia-100 shadow-[0_0_14px_rgba(217,70,239,0.45)]'
-        : hud.movementState === 'wallcling'
-          ? 'border-purple-400/90 bg-purple-500/25 text-purple-200'
-          : hud.movementState === 'mantle'
-            ? 'border-sky-400/80 bg-sky-500/25 text-sky-200'
-            : hud.movementState === 'lurch'
-              ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4] shadow-[0_0_12px_rgba(0,245,212,0.35)]'
-              : hud.movementState === 'slide'
-                ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
-                : hud.movementState === 'crouch'
-                  ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-                  : hud.movementState === 'air'
-                    ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
-                    : 'border-slate-700 bg-slate-900/80 text-slate-400';
+        : hud.movementState === 'wallclimb'
+          ? 'border-cyan-300 bg-gradient-to-r from-cyan-500/30 to-sky-500/25 text-cyan-100 shadow-[0_0_12px_rgba(34,211,238,0.4)]'
+          : hud.movementState === 'wallcling'
+            ? 'border-purple-400/90 bg-purple-500/25 text-purple-200'
+            : hud.movementState === 'mantle'
+              ? 'border-sky-400/80 bg-sky-500/25 text-sky-200'
+              : hud.movementState === 'lurch'
+                ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4] shadow-[0_0_12px_rgba(0,245,212,0.35)]'
+                : hud.movementState === 'slide'
+                  ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                  : hud.movementState === 'crouch'
+                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                    : hud.movementState === 'air'
+                      ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
+                      : 'border-slate-700 bg-slate-900/80 text-slate-400';
 
   const stateLabel =
     hud.movementState === 'superglide'
       ? 'SUPERGLIDE'
       : hud.movementState === 'wallbounce'
         ? 'WALL BOUNCE'
-        : hud.movementState === 'wallcling'
-          ? 'WALL CLING'
-          : hud.movementState === 'mantle'
-            ? 'MANTLE'
-            : hud.movementState === 'lurch'
-              ? 'TAP STRAFE'
-              : hud.movementState;
+        : hud.movementState === 'wallclimb'
+          ? 'WALL CLIMB'
+          : hud.movementState === 'wallcling'
+            ? 'WALL CLING'
+            : hud.movementState === 'mantle'
+              ? 'MANTLE'
+              : hud.movementState === 'lurch'
+                ? 'TAP STRAFE'
+                : hud.movementState;
 
   const sg = hud.superglide;
   const sgSuccessRate =
@@ -573,6 +578,33 @@ export const TrainingArena: React.FC<Props> = ({
           </div>
         )}
 
+        {isLocked && hud.movementState === 'wallclimb' && (
+          <div className="w-60 rounded-md border border-cyan-400/50 bg-[#0b0f18]/90 px-3 py-1.5 backdrop-blur-sm shadow-lg">
+            <div className="flex items-center justify-between text-[10px] font-bold tracking-wider mb-1">
+              <span className="text-cyan-300">WALL CLIMB</span>
+              <span className="font-mono-num text-slate-300">
+                {Math.round(hud.wallClimbStamina * 100)}%
+              </span>
+            </div>
+            <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className={`absolute top-0 bottom-0 left-0 transition-all duration-75 ${
+                  hud.wallClimbStamina > 0.45
+                    ? 'bg-gradient-to-r from-cyan-400 to-[#00f5d4]'
+                    : hud.wallClimbStamina > 0.2
+                      ? 'bg-amber-400'
+                      : 'bg-rose-400'
+                }`}
+                style={{ width: `${Math.round(hud.wallClimbStamina * 100)}%` }}
+              />
+            </div>
+            <div className="mt-1 flex items-center justify-between text-[9px] font-mono-num text-slate-400">
+              <span>{formatCompactKey(kb.moveForward)} 登攀</span>
+              <span>{formatKeyCode(kb.jump)} 壁キック</span>
+            </div>
+          </div>
+        )}
+
         <div className="hidden sm:flex items-center gap-3 rounded-lg border border-slate-700/70 bg-[#0b0f18]/80 px-3.5 py-2 backdrop-blur-sm">
         <div className="flex flex-col items-center gap-1 font-mono-num text-[10px] font-bold">
           <div className="flex items-center gap-1">
@@ -726,7 +758,7 @@ export const TrainingArena: React.FC<Props> = ({
         )}
         {modeId === 'movement_gym' && (
           <div className="text-[10px] text-amber-200/90 bg-[#0b0f18]/80 px-2.5 py-1 rounded border border-amber-500/30">
-            中央: 低/中/高ボックス · 左: ギャップ越え · 右＆奥: 壁ジャンプ＆柱タップストレイフ · ダミー
+            中央: 低/中/高ボックス · 左: ギャップ越え · 左奥: 3.4m/4.4mよじ登りタワー · 右＆奥: 壁ジャンプ＆登攀ウォール · ダミー
           </div>
         )}
       </div>
@@ -932,6 +964,21 @@ export const TrainingArena: React.FC<Props> = ({
                   : `${formatCompactKey(kb.moveForward)} 連打`}
               </strong>{' '}
               でタップストレイフ連携！）
+            </div>
+
+            <div className="mt-2 rounded-lg border border-cyan-400/25 bg-cyan-500/5 px-3 py-1.5 text-center text-[11px] text-slate-300">
+              <strong className="text-cyan-300">壁のよじ登り:</strong>{' '}
+              壁へジャンプ＋{' '}
+              <strong className="text-white">
+                {formatCompactKey(kb.moveForward)}
+              </strong>{' '}
+              押し続けで登攀（最大約4.4m・{' '}
+              <strong className="text-white">
+                {formatCompactKey(kb.moveLeft)}/{formatCompactKey(kb.moveRight)}
+              </strong>{' '}
+              で横移動）→頂上で自動マントル／途中{' '}
+              <strong className="text-white">{formatKeyCode(kb.jump)}</strong>{' '}
+              で壁キック
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">

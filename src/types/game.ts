@@ -30,6 +30,7 @@ export type MovementState =
   | 'mantle'
   | 'superglide'
   | 'wallcling'
+  | 'wallclimb'
   | 'wallbounce';
 
 export type SuperglideFeedbackStatus =
@@ -214,6 +215,7 @@ export interface LiveHudState {
   damagePopups: DamagePopup[];
   superglide: SuperglideHudState;
   wallBounces: number;
+  wallClimbStamina: number;
 }
 
 export interface SessionResult {

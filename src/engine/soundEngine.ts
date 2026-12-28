@@ -371,4 +371,41 @@ export class SoundEngine {
     cue.start(now + 0.015);
     cue.stop(now + 0.14);
   }
+
+  playWallClimbStep(stamina: number) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const master = this.volume;
+    const s = Math.max(0, Math.min(1, stamina));
+
+    // Short scuff noise scaled subtly by remaining stamina
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(600 + s * 300, now);
+    bp.Q.setValueAtTime(1.6, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime((0.08 + s * 0.05) * master, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.07);
+
+    // Soft low-mid hand-plant thump
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(125 + s * 55, now);
+    thump.frequency.exponentialRampToValueAtTime(70, now + 0.06);
+    tGain.gain.setValueAtTime((0.09 + s * 0.05) * master, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    thump.connect(tGain);
+    tGain.connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.07);
+  }
 }

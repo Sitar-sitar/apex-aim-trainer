@@ -63,6 +63,15 @@ const APEX_WALL_CLING_MAX = 0.24;
 const APEX_WALL_COYOTE_MAX = 0.15;
 const APEX_WALL_JUMP_BUFFER = 0.12;
 
+// Wall-Climb (Apex vertical wall scaling) constants
+const APEX_DIRECT_MANTLE_MAX_DH = 1.65;
+const APEX_CLIMB_TO_MANTLE_DH = 1.35;
+const APEX_WALL_CLIMB_MAX_TIME = 1.05;
+const APEX_WALL_CLIMB_SPEED_TOP = 3.7;
+const APEX_WALL_CLIMB_SPEED_MIN = 0.75;
+const APEX_WALL_CLIMB_STRAFE_SPEED = 1.45;
+const APEX_WALL_CLIMB_STEP_INTERVAL = 0.24;
+
 interface WorldBox {
   id: string;
   minX: number;
@@ -224,6 +233,16 @@ export class AimEngine {
   private lastGroundJumpMs = 0;
   private isJumpFatiguedAir = false;
   private wallBounces = 0;
+
+  // Wall-Climb state
+  private isWallClimbing = false;
+  private wallClimbBox: WorldBox | null = null;
+  private wallClimbNormalX = 0;
+  private wallClimbNormalZ = 0;
+  private wallClimbStamina = 1;
+  private wallClimbElapsed = 0;
+  private wallClimbStepTimer = 0;
+  private wallClimbExhaustedThisAir = false;
 
   // Weapon, burst & Nemesis ramp-up state
   private ammo = 27;
@@ -563,6 +582,14 @@ export class AimEngine {
     this.lastGroundJumpMs = 0;
     this.isJumpFatiguedAir = false;
     this.wallBounces = 0;
+    this.isWallClimbing = false;
+    this.wallClimbBox = null;
+    this.wallClimbNormalX = 0;
+    this.wallClimbNormalZ = 0;
+    this.wallClimbStamina = 1;
+    this.wallClimbElapsed = 0;
+    this.wallClimbStepTimer = 0;
+    this.wallClimbExhaustedThisAir = false;
     this.currentEyeHeight = STAND_EYE_HEIGHT;
     this.crouchBlend = 0;
     this.cameraRoll = 0;
@@ -758,13 +785,17 @@ export class AimEngine {
 
       // 3. Right Tap-Strafe Pillar Course (x = 12.0)
       this.addClimbableBox('ts_launch', 12.0, 6.8, 2.8, 1.45, 2.2, 0x00f5d4, true);
-      this.addClimbableBox('ts_pillar_1', 12.0, 1.0, 2.0, 3.6, 2.0, 0xa855f7, false, true);
-      this.addClimbableBox('ts_pillar_2', 12.0, -6.0, 2.0, 3.6, 2.0, 0xa855f7, false, true);
+      this.addClimbableBox('ts_pillar_1', 12.0, 1.0, 2.0, 3.6, 2.0, 0xa855f7, true, true);
+      this.addClimbableBox('ts_pillar_2', 12.0, -6.0, 2.0, 3.6, 2.0, 0xa855f7, true, true);
 
-      // 4. Dedicated Wall-Bounce Walls (forms 3.4m corridor on right + left + head-on back wall)
-      this.addClimbableBox('wb_wall_right', 17.2, 1.5, 0.8, 3.6, 8.0, 0xc084fc, false, true);
-      this.addClimbableBox('wb_wall_left', -17.8, 2.0, 0.8, 3.6, 7.5, 0xc084fc, false, true);
-      this.addClimbableBox('wb_wall_back', 11.5, -12.0, 6.0, 3.4, 0.8, 0xc084fc, false, true);
+      // 4. Dedicated Wall-Bounce Walls (forms 3.4m corridor on right + left + head-on back wall; all climbable)
+      this.addClimbableBox('wb_wall_right', 17.2, 1.5, 0.8, 3.6, 8.0, 0xc084fc, true, true);
+      this.addClimbableBox('wb_wall_left', -17.8, 2.0, 0.8, 3.6, 7.5, 0xc084fc, true, true);
+      this.addClimbableBox('wb_wall_back', 11.5, -12.0, 6.0, 3.4, 0.8, 0xc084fc, true, true);
+
+      // 4b. Left-Back 2-Tier Wall-Climb High-Ground Tower (3.4m terrace + 4.4m max-climb roof)
+      this.addClimbableBox('climb_deck_mid', -13.0, -10.2, 5.0, 3.4, 3.0, 0x38bdf8, true, true);
+      this.addClimbableBox('climb_deck_high', -13.0, -13.2, 5.0, 4.4, 3.0, 0x22d3ee, true, true);
 
       // 5. Back Chain-Superglide Crates
       this.addClimbableBox('chain_left', -4.5, -8.5, 2.8, 1.25, 2.2, 0x38bdf8, true);
@@ -773,9 +804,9 @@ export class AimEngine {
     }
 
     if (this.modeId === 'firing_range') {
-      // Unobtrusive climbable crate + wall-bounce panel on the right edge
+      // Unobtrusive climbable crate + wall-bounce/climb panel on the right edge
       this.addClimbableBox('fr_sg_crate', 7.4, 4.6, 2.2, 1.25, 2.0, 0xf59e0b, true);
-      this.addClimbableBox('fr_wb_wall', 9.8, 1.2, 0.6, 3.4, 4.6, 0xc084fc, false, true);
+      this.addClimbableBox('fr_wb_wall', 9.8, 1.2, 0.8, 3.4, 4.6, 0xc084fc, true, true);
 
       const rwGeo = new THREE.BoxGeometry(0.4, 5.6, 8.5);
       const rwMat = new THREE.MeshStandardMaterial({
@@ -894,8 +925,8 @@ export class AimEngine {
     east.position.set(cx + width / 2 - t / 2, edgeY, cz);
     this.scene.add(north, south, west, east);
 
-    // Glowing horizontal indicator band at eye/jump height for dedicated Wall-Bounce surfaces
-    if (!climbable && wallBounceable) {
+    // Glowing horizontal indicator band at eye/jump height for tall Wall-Bounce/Climb surfaces
+    if (wallBounceable && height >= 2.6) {
       const wbBand = new THREE.Mesh(
         new THREE.BoxGeometry(width + 0.02, 0.1, depth + 0.02),
         new THREE.MeshBasicMaterial({
@@ -1312,6 +1343,9 @@ export class AimEngine {
         nowMs - this.lastGroundJumpMs <= 2000;
       this.lastGroundJumpMs = nowMs;
       this.wallBouncedThisAir = false;
+      this.wallClimbStamina = 1;
+      this.wallClimbElapsed = 0;
+      this.wallClimbExhaustedThisAir = false;
       this.playerVel.y = wasSlide ? APEX_SLIDE_JUMP_VEL : APEX_JUMP_VEL;
       this.isGrounded = false;
       this.lurchElapsed = 0;
@@ -1326,7 +1360,7 @@ export class AimEngine {
       }
     } else if (
       !this.wallBouncedThisAir &&
-      (this.isWallClinging || this.wallCoyoteTimer > 0) &&
+      (this.isWallClimbing || this.isWallClinging || this.wallCoyoteTimer > 0) &&
       this.wallBounceCooldown <= 0
     ) {
       this.executeWallBounce();
@@ -1367,7 +1401,14 @@ export class AimEngine {
     isWheelTap = false,
     wheelTicks = 1
   ): boolean {
-    if (this.isGrounded || this.lurchElapsed > APEX_LURCH_WINDOW) return false;
+    if (
+      this.isGrounded ||
+      this.isMantling ||
+      this.isWallClimbing ||
+      this.lurchElapsed > APEX_LURCH_WINDOW
+    ) {
+      return false;
+    }
 
     const kb = this.settings.keybinds;
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
@@ -1563,11 +1604,41 @@ export class AimEngine {
     this.wallClingTimer = 0;
     this.wallCoyoteTimer = 0;
     this.wallJumpBufferTimer = 0;
+    this.isWallClimbing = false;
+    this.wallClimbBox = null;
+    this.wallClimbElapsed = 0;
+    this.wallClimbStepTimer = 0;
 
     this.isSliding = false;
     this.isCrouchToggled = false;
     this.playerVel.set(0, 0, 0);
     this.sound.playMantle();
+  }
+
+  private startWallClimb(
+    box: WorldBox,
+    normalX: number,
+    normalZ: number,
+    approachVelX: number,
+    approachVelZ: number
+  ) {
+    this.isWallClimbing = true;
+    this.wallClimbBox = box;
+    this.wallClimbNormalX = normalX;
+    this.wallClimbNormalZ = normalZ;
+    this.wallNormalX = normalX;
+    this.wallNormalZ = normalZ;
+    this.wallApproachVelX = approachVelX;
+    this.wallApproachVelZ = approachVelZ;
+    this.wallClimbElapsed = 0;
+    this.wallCoyoteTimer = APEX_WALL_COYOTE_MAX;
+    this.isWallClinging = false;
+    this.wallClingTimer = 0;
+    this.wallJumpBufferTimer = 0;
+    this.isSliding = false;
+    this.isCrouchToggled = false;
+    this.sound.playWallClimbStep(this.wallClimbStamina);
+    this.wallClimbStepTimer = APEX_WALL_CLIMB_STEP_INTERVAL;
   }
 
   private executeWallBounce() {
@@ -1578,13 +1649,15 @@ export class AimEngine {
     const tx = -nz;
     const tz = nx;
 
+    const climbedLong = this.isWallClimbing && this.wallClimbElapsed > 0.26;
     const incomingSpeed = Math.hypot(
       this.wallApproachVelX,
       this.wallApproachVelZ
     );
     const isFull =
-      this.wasSlideJumpAir ||
-      (incomingSpeed >= 5.2 && !this.isJumpFatiguedAir);
+      !climbedLong &&
+      (this.wasSlideJumpAir ||
+        (incomingSpeed >= 5.2 && !this.isJumpFatiguedAir));
 
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -1636,6 +1709,12 @@ export class AimEngine {
     this.playerPos.z += nz * 0.08;
 
     this.lurchElapsed = 0; // enable immediate Wall-Bounce -> Tap-Strafe chaining!
+    this.isWallClimbing = false;
+    this.wallClimbBox = null;
+    this.wallClimbElapsed = 0;
+    this.wallClimbStepTimer = 0;
+    this.wallClimbStamina = 0;
+    this.wallClimbExhaustedThisAir = true;
     this.isWallClinging = false;
     this.wallClingTimer = 0;
     this.wallCoyoteTimer = 0;
@@ -1734,6 +1813,12 @@ export class AimEngine {
     this.isCrouchToggled = false;
     this.wallBouncedThisAir = false;
     this.isJumpFatiguedAir = false;
+    this.isWallClimbing = false;
+    this.wallClimbBox = null;
+    this.wallClimbStamina = 1;
+    this.wallClimbElapsed = 0;
+    this.wallClimbStepTimer = 0;
+    this.wallClimbExhaustedThisAir = false;
     this.lurchElapsed = 0; // allows immediate Superglide -> Tap-Strafe chaining!
     this.mantleCooldown = 0.28;
     this.superglideBoostTimer = 0.65;
@@ -2003,6 +2088,14 @@ export class AimEngine {
       this.wallBouncedThisAir = false;
       this.lastGroundJumpMs = 0;
       this.isJumpFatiguedAir = false;
+      this.isWallClimbing = false;
+      this.wallClimbBox = null;
+      this.wallClimbNormalX = 0;
+      this.wallClimbNormalZ = 0;
+      this.wallClimbStamina = 1;
+      this.wallClimbElapsed = 0;
+      this.wallClimbStepTimer = 0;
+      this.wallClimbExhaustedThisAir = false;
       this.tapStrafeFeedbackTimer = 0;
       this.lastYawDelta = 0;
       this.lastDirPress = null;
@@ -2702,7 +2795,7 @@ export class AimEngine {
     if (this.wallCoyoteTimer > 0) {
       this.wallCoyoteTimer = Math.max(0, this.wallCoyoteTimer - dt);
     }
-    if (!this.isGrounded && !this.isMantling) {
+    if (!this.isGrounded && !this.isMantling && !this.isWallClimbing) {
       this.lurchElapsed += dt;
     }
 
@@ -2786,6 +2879,10 @@ export class AimEngine {
           this.isGrounded = true;
           this.wallBouncedThisAir = false;
           this.isJumpFatiguedAir = false;
+          this.wallClimbStamina = 1;
+          this.wallClimbElapsed = 0;
+          this.wallClimbStepTimer = 0;
+          this.wallClimbExhaustedThisAir = false;
           this.postMantleGlideTimer = APEX_POST_MANTLE_WINDOW;
           this.postMantleLateTimer = APEX_POST_MANTLE_LATE;
         }
@@ -2802,6 +2899,150 @@ export class AimEngine {
         this.camera.rotation.x = this.pitch - mantlePitchBob;
         this.camera.rotation.z = this.cameraRoll;
         return;
+      }
+    }
+
+    // Handle active Wall-Climb (Apex vertical scaling with stamina decay & sideways drift)
+    if (this.isWallClimbing && this.wallClimbBox) {
+      const box = this.wallClimbBox;
+      const nx = this.wallClimbNormalX;
+      const nz = this.wallClimbNormalZ;
+      const tx = -nz;
+      const tz = nx;
+      const facingDot = fwd.x * -nx + fwd.z * -nz;
+
+      if (forwardInput <= 0 || facingDot < 0.22 || this.wallClimbStamina <= 0) {
+        this.isWallClimbing = false;
+        this.wallClimbBox = null;
+        this.wallClimbExhaustedThisAir = true;
+        this.wallClimbStamina = 0;
+        this.wallClimbElapsed = 0;
+        this.wallClimbStepTimer = 0;
+        this.isGrounded = false;
+        this.mantleCooldown = Math.max(this.mantleCooldown, 0.12);
+        if (!this.wallBouncedThisAir) {
+          this.wallNormalX = nx;
+          this.wallNormalZ = nz;
+          this.wallCoyoteTimer = APEX_WALL_COYOTE_MAX;
+        }
+        const push = forwardInput < 0 ? 1.6 : 0.45;
+        this.playerVel.x = nx * push;
+        this.playerVel.z = nz * push;
+        this.playerVel.y = Math.min(this.playerVel.y, 0.35);
+      } else {
+        this.wallClimbElapsed += dt;
+        this.wallClimbStamina = Math.max(
+          0,
+          this.wallClimbStamina - dt / APEX_WALL_CLIMB_MAX_TIME
+        );
+        const climbSpeed =
+          APEX_WALL_CLIMB_SPEED_MIN +
+          (APEX_WALL_CLIMB_SPEED_TOP - APEX_WALL_CLIMB_SPEED_MIN) *
+            Math.pow(this.wallClimbStamina, 0.75);
+        this.jumpOffsetY += climbSpeed * dt;
+        this.playerVel.y = climbSpeed;
+
+        const sideSpeed =
+          (wishDir.x * tx + wishDir.z * tz) * APEX_WALL_CLIMB_STRAFE_SPEED;
+        this.playerPos.x += tx * sideSpeed * dt;
+        this.playerPos.z += tz * sideSpeed * dt;
+        this.playerVel.x = tx * sideSpeed;
+        this.playerVel.z = tz * sideSpeed;
+
+        const bounds = this.getArenaBounds();
+        this.playerPos.x = Math.max(
+          bounds.minX,
+          Math.min(bounds.maxX, this.playerPos.x)
+        );
+        this.playerPos.z = Math.max(
+          bounds.minZ,
+          Math.min(bounds.maxZ, this.playerPos.z)
+        );
+        this.resolveBoxCollisions();
+
+        const stillOnFace =
+          Math.abs(nx) > 0.5
+            ? this.playerPos.z + PLAYER_RADIUS > box.minZ + 0.05 &&
+              this.playerPos.z - PLAYER_RADIUS < box.maxZ - 0.05 &&
+              Math.abs(
+                (nx < 0 ? box.minX - PLAYER_RADIUS : box.maxX + PLAYER_RADIUS) -
+                  this.playerPos.x
+              ) < 0.25
+            : this.playerPos.x + PLAYER_RADIUS > box.minX + 0.05 &&
+              this.playerPos.x - PLAYER_RADIUS < box.maxX - 0.05 &&
+              Math.abs(
+                (nz < 0 ? box.minZ - PLAYER_RADIUS : box.maxZ + PLAYER_RADIUS) -
+                  this.playerPos.z
+              ) < 0.25;
+
+        if (!stillOnFace) {
+          this.isWallClimbing = false;
+          this.wallClimbBox = null;
+          this.wallClimbExhaustedThisAir = true;
+          this.wallClimbStamina = 0;
+          this.wallClimbElapsed = 0;
+          this.wallClimbStepTimer = 0;
+          this.playerVel.y = Math.min(this.playerVel.y, 1.5);
+        } else {
+          if (nx < -0.5) {
+            this.playerPos.x = box.minX - PLAYER_RADIUS;
+          } else if (nx > 0.5) {
+            this.playerPos.x = box.maxX + PLAYER_RADIUS;
+          } else if (nz < -0.5) {
+            this.playerPos.z = box.minZ - PLAYER_RADIUS;
+          } else {
+            this.playerPos.z = box.maxZ + PLAYER_RADIUS;
+          }
+          this.wallNormalX = nx;
+          this.wallNormalZ = nz;
+          this.wallCoyoteTimer = APEX_WALL_COYOTE_MAX;
+
+          this.wallClimbStepTimer -= dt;
+          if (this.wallClimbStepTimer <= 0) {
+            this.sound.playWallClimbStep(this.wallClimbStamina);
+            this.wallClimbStepTimer = APEX_WALL_CLIMB_STEP_INTERVAL;
+          }
+
+          if (
+            box.climbable &&
+            box.topY - this.jumpOffsetY <= APEX_CLIMB_TO_MANTLE_DH
+          ) {
+            this.startMantle(box, nx, nz);
+            this.movementState = 'mantle';
+            this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
+            this.camera.position.copy(this.playerPos);
+            this.camera.rotation.y = this.yaw;
+            this.camera.rotation.x = this.pitch;
+            this.camera.rotation.z = this.cameraRoll;
+            return;
+          }
+
+          if (this.jumpOffsetY >= box.topY - 0.18) {
+            this.isWallClimbing = false;
+            this.wallClimbBox = null;
+            this.wallClimbExhaustedThisAir = true;
+            this.wallClimbStamina = 0;
+            this.wallClimbElapsed = 0;
+            this.wallClimbStepTimer = 0;
+            this.playerVel.y = Math.min(this.playerVel.y, 1.5);
+          } else {
+            this.currentEyeHeight +=
+              (STAND_EYE_HEIGHT - this.currentEyeHeight) * Math.min(1, 20 * dt);
+            this.crouchBlend += (0 - this.crouchBlend) * Math.min(1, 18 * dt);
+            this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
+            const climbPitchBob = Math.sin(this.wallClimbElapsed * 13.0) * 0.018;
+            const targetClimbRoll = Math.cos(this.wallClimbElapsed * 6.5) * 0.022;
+            this.cameraRoll +=
+              (targetClimbRoll - this.cameraRoll) * Math.min(1, 14 * dt);
+
+            this.movementState = 'wallclimb';
+            this.camera.position.copy(this.playerPos);
+            this.camera.rotation.y = this.yaw;
+            this.camera.rotation.x = this.pitch + climbPitchBob;
+            this.camera.rotation.z = this.cameraRoll;
+            return;
+          }
+        }
       }
     }
 
@@ -2955,7 +3196,7 @@ export class AimEngine {
         if (
           dot > 0.35 &&
           feetY < touchedWall.box.topY - 0.1 &&
-          deltaH <= 2.45 &&
+          deltaH <= APEX_DIRECT_MANTLE_MAX_DH &&
           this.playerVel.y > -8.5
         ) {
           this.startMantle(
@@ -2975,6 +3216,7 @@ export class AimEngine {
       }
 
       if (!triggeredMantle) {
+        let handledWallBounce = false;
         const onBounceWall =
           !this.wallBouncedThisAir &&
           touchedWall &&
@@ -2982,28 +3224,81 @@ export class AimEngine {
           this.wallBounceCooldown <= 0 &&
           this.jumpOffsetY < touchedWall.box.topY - 0.45;
 
-        if (onBounceWall && touchedWall) {
-          if (!this.isWallClinging) {
-            this.wallApproachVelX = preWallVelX;
-            this.wallApproachVelZ = preWallVelZ;
-            this.wallClingTimer = APEX_WALL_CLING_MAX;
-          }
-          this.isWallClinging = true;
+        // Priority 2: Buffered Wall Bounce stays instant over starting a climb
+        if (onBounceWall && touchedWall && this.wallJumpBufferTimer > 0) {
+          this.wallApproachVelX = preWallVelX;
+          this.wallApproachVelZ = preWallVelZ;
           this.wallNormalX = touchedWall.normalX;
           this.wallNormalZ = touchedWall.normalZ;
-          this.wallCoyoteTimer = APEX_WALL_COYOTE_MAX;
-          this.playerVel.y = Math.max(this.playerVel.y, -1.6);
+          this.executeWallBounce();
+          handledWallBounce = true;
+        }
 
-          if (this.wallJumpBufferTimer > 0) {
-            this.executeWallBounce();
+        // Priority 3: Wall Climb initiation on tall surfaces when holding forward & facing wall
+        if (
+          !handledWallBounce &&
+          touchedWall &&
+          (touchedWall.box.climbable || touchedWall.box.wallBounceable) &&
+          !this.wallBouncedThisAir &&
+          !this.wallClimbExhaustedThisAir &&
+          this.wallClimbStamina > 0.05 &&
+          this.wallBounceCooldown <= 0 &&
+          this.mantleCooldown <= 0 &&
+          forwardInput > 0
+        ) {
+          const dot =
+            wishDir.x * -touchedWall.normalX + wishDir.z * -touchedWall.normalZ;
+          const facingDot =
+            fwd.x * -touchedWall.normalX + fwd.z * -touchedWall.normalZ;
+          if (
+            dot > 0.35 &&
+            facingDot > 0.35 &&
+            this.jumpOffsetY < touchedWall.box.topY - 0.35 &&
+            this.playerVel.y <= 4.6 &&
+            this.playerVel.y > -9.0
+          ) {
+            this.startWallClimb(
+              touchedWall.box,
+              touchedWall.normalX,
+              touchedWall.normalZ,
+              preWallVelX,
+              preWallVelZ
+            );
+            this.movementState = 'wallclimb';
+            this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
+            this.camera.position.copy(this.playerPos);
+            this.camera.rotation.y = this.yaw;
+            this.camera.rotation.x = this.pitch;
+            this.camera.rotation.z = this.cameraRoll;
+            return;
           }
-        } else if (this.isWallClinging) {
-          if (!touchedWall) {
-            this.isWallClinging = false;
-          } else {
-            this.wallClingTimer -= dt;
-            if (this.wallClingTimer <= 0) {
+        }
+
+        // Priority 4: Classic Wall Cling (when W is released or climb not engaged)
+        if (!handledWallBounce) {
+          if (onBounceWall && touchedWall) {
+            if (!this.isWallClinging) {
+              this.wallApproachVelX = preWallVelX;
+              this.wallApproachVelZ = preWallVelZ;
+              this.wallClingTimer = APEX_WALL_CLING_MAX;
+            }
+            this.isWallClinging = true;
+            this.wallNormalX = touchedWall.normalX;
+            this.wallNormalZ = touchedWall.normalZ;
+            this.wallCoyoteTimer = APEX_WALL_COYOTE_MAX;
+            this.playerVel.y = Math.max(this.playerVel.y, -1.6);
+
+            if (this.wallJumpBufferTimer > 0) {
+              this.executeWallBounce();
+            }
+          } else if (this.isWallClinging) {
+            if (!touchedWall) {
               this.isWallClinging = false;
+            } else {
+              this.wallClingTimer -= dt;
+              if (this.wallClingTimer <= 0) {
+                this.isWallClinging = false;
+              }
             }
           }
         }
@@ -3024,6 +3319,12 @@ export class AimEngine {
         this.wasSlideJumpAir = false;
         this.wallBouncedThisAir = false;
         this.isJumpFatiguedAir = false;
+        this.isWallClimbing = false;
+        this.wallClimbBox = null;
+        this.wallClimbStamina = 1;
+        this.wallClimbElapsed = 0;
+        this.wallClimbStepTimer = 0;
+        this.wallClimbExhaustedThisAir = false;
 
         const landingSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
         // Bunny-Hop execution: jump buffered on landing preserves horizontal speed!
@@ -3082,21 +3383,23 @@ export class AimEngine {
 
     this.movementState = this.isMantling
       ? 'mantle'
-      : !this.isGrounded
-        ? this.superglideBoostTimer > 0
-          ? 'superglide'
-          : this.wallBounceBoostTimer > 0
-            ? 'wallbounce'
-            : this.isWallClinging
-              ? 'wallcling'
-              : this.tapStrafeFeedbackTimer > 0
-                ? 'lurch'
-                : 'air'
-        : this.isSliding
-          ? 'slide'
-          : crouching
-            ? 'crouch'
-            : 'stand';
+      : this.isWallClimbing
+        ? 'wallclimb'
+        : !this.isGrounded
+          ? this.superglideBoostTimer > 0
+            ? 'superglide'
+            : this.wallBounceBoostTimer > 0
+              ? 'wallbounce'
+              : this.isWallClinging
+                ? 'wallcling'
+                : this.tapStrafeFeedbackTimer > 0
+                  ? 'lurch'
+                  : 'air'
+          : this.isSliding
+            ? 'slide'
+            : crouching
+              ? 'crouch'
+              : 'stand';
 
     this.camera.position.copy(this.playerPos);
     this.camera.rotation.y = this.yaw;
@@ -3106,12 +3409,19 @@ export class AimEngine {
 
   private updateWeaponState(dt: number) {
     const weapon = this.getActiveWeapon();
+    const holstered = this.isWallClimbing || this.isMantling;
 
-    const adsTarget = this.isAds && !this.isReloading ? 1 : 0;
+    const adsTarget = this.isAds && !this.isReloading && !holstered ? 1 : 0;
     this.adsBlend += (adsTarget - this.adsBlend) * Math.min(1, 18 * dt);
     this.updateCameraFov();
 
-    if (weapon.hasChoke && this.isAds && !this.isReloading && this.fireCooldown <= 0) {
+    if (
+      weapon.hasChoke &&
+      this.isAds &&
+      !this.isReloading &&
+      !holstered &&
+      this.fireCooldown <= 0
+    ) {
       this.chokeProgress = Math.min(1, this.chokeProgress + dt / 1.15);
     } else {
       this.chokeProgress = Math.max(0, this.chokeProgress - dt * 2.5);
@@ -3146,7 +3456,13 @@ export class AimEngine {
       this.pendingRecoilRecoveryPitch -= rec;
     }
 
-    if (!this.isReloading && this.fireCooldown <= 0) {
+    if (holstered) {
+      this.shotQueued = false;
+      this.burstQueued = false;
+      this.burstRemaining = 0;
+    }
+
+    if (!this.isReloading && !holstered && this.fireCooldown <= 0) {
       if (weapon.burstCount > 1) {
         if (this.burstRemaining > 0) {
           this.burstRemaining--;
@@ -3336,13 +3652,16 @@ export class AimEngine {
       -0.46
     );
     const adsPos = new THREE.Vector3(0.0, -0.145, -0.34);
+    const climbHide = this.isWallClimbing ? 0.16 : this.isMantling ? 0.12 : 0;
     const vmPos = hipPos.lerp(adsPos, this.adsBlend);
     vmPos.x += sx;
-    vmPos.y += sy - (this.isReloading ? 0.14 : 0);
+    vmPos.y += sy - (this.isReloading ? 0.14 : 0) - climbHide;
     vmPos.z += this.vmRecoilZ;
     this.viewmodelGroup.position.copy(vmPos);
     this.viewmodelGroup.rotation.set(
-      this.vmRecoilPitch - (this.isReloading ? 0.55 : 0),
+      this.vmRecoilPitch -
+        (this.isReloading ? 0.55 : 0) -
+        (this.isWallClimbing ? 0.42 : this.isMantling ? 0.28 : 0),
       0,
       (this.isReloading ? 0.45 : 0) +
         (1 - this.adsBlend) * this.crouchBlend * (this.isSliding ? 0.24 : 0.14)
@@ -3537,6 +3856,7 @@ export class AimEngine {
         feedbackTimer: this.superglideFeedbackTimer,
       },
       wallBounces: this.wallBounces,
+      wallClimbStamina: this.wallClimbStamina,
     });
   }
 }
