@@ -23,6 +23,7 @@ import {
   type Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { sanitizeKeybinds } from '../data/keybinds';
 import { DEFAULT_SETTINGS } from '../data/modes';
 import { sanitizeWeaponDefinition, sanitizeWeaponSlug } from '../data/weapons';
 import type {
@@ -219,7 +220,9 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
 
-export function sanitizeSettings(raw: Partial<UserSettings>): UserSettings {
+export function sanitizeSettings(
+  raw: Partial<UserSettings> & { crouchKey?: string }
+): UserSettings {
   const merged = { ...DEFAULT_SETTINGS, ...raw };
   const hexOk = /^#[0-9a-fA-F]{6}$/.test(merged.crosshairColor);
   return {
@@ -228,11 +231,7 @@ export function sanitizeSettings(raw: Partial<UserSettings>): UserSettings {
     mouseDpi: Math.round(clamp(merged.mouseDpi, 100, 25600)),
     fov: Math.round(clamp(merged.fov, 70, 110)),
     adsMode: merged.adsMode === 'toggle' ? 'toggle' : 'hold',
-    crouchMode: merged.crouchMode === 'toggle' ? 'toggle' : 'hold',
-    crouchKey:
-      merged.crouchKey === 'ControlLeft' || merged.crouchKey === 'ShiftLeft'
-        ? merged.crouchKey
-        : 'KeyC',
+    keybinds: sanitizeKeybinds(merged.keybinds, raw.crouchKey),
     recoilEnabled: Boolean(merged.recoilEnabled),
     recoilSmoothingEnabled: Boolean(merged.recoilSmoothingEnabled),
     soundVolume: Number(clamp(merged.soundVolume, 0, 1).toFixed(2)),

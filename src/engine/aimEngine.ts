@@ -25,6 +25,19 @@ const STAND_EYE_HEIGHT = 1.65;
 const CROUCH_EYE_HEIGHT = 0.94;
 const SLIDE_EYE_HEIGHT = 0.82;
 
+// Apex Legends / Source Engine movement constants (scaled ~40 HU = 1m)
+const APEX_COMBAT_STRAFE_SPEED = 4.45; // ~173 HU/s weapon-out strafe
+const APEX_SPRINT_SPEED = 6.65; // ~260 HU/s weapon-out auto-sprint
+const APEX_CROUCH_SPEED = 2.45; // ~96 HU/s crouched strafe
+const APEX_SLIDE_PEAK_SPEED = 9.8; // ~390 HU/s slide burst
+const APEX_GROUND_FRICTION = 4.6;
+const APEX_STOP_SPEED = 2.15;
+const APEX_GROUND_ACCEL = 9.5;
+const APEX_AIR_WISH_CAP = 0.85; // ~34 HU/s classic Source air-strafe cap
+const APEX_AIR_ACCEL = 115.0; // crisp Source air-strafe curve
+const APEX_LURCH_WINDOW = 0.42; // 0.4s post-jump tap-strafe lurch window
+const APEX_BHOP_BUFFER = 0.11; // landing jump buffer for b-hop
+
 type TargetBehavior =
   | 'close_strafe'
   | 'mid_tracking'
@@ -54,8 +67,10 @@ interface TargetEntity {
   baseZ: number;
   anchorX: number;
   strafeDir: number;
+  zWeaveDir: number;
   strafeSpeed: number;
   dirTimer: number;
+  microStrafeCount: number;
   crouchTimer: number;
   isCrouching: boolean;
   crouchAmount: number;
@@ -101,7 +116,7 @@ export class AimEngine {
   private camera: THREE.PerspectiveCamera;
   private raycaster = new THREE.Raycaster();
 
-  // Player movement, crouch, slide & air-strafe state
+  // Player Source-Engine movement, crouch, slide, tap-strafe & b-hop state
   private playerPos = new THREE.Vector3(0, STAND_EYE_HEIGHT, 7);
   private playerVel = new THREE.Vector3();
   private jumpOffsetY = 0;
@@ -109,15 +124,17 @@ export class AimEngine {
   private pitch = 0;
   private cameraRoll = 0;
   private isGrounded = true;
-  private isCrouching = false;
+  private isCrouchHoldActive = false;
+  private isCrouchToggled = false;
   private isSliding = false;
   private slideTimer = 0;
   private slideCooldown = 0;
-  private lurchWindowTimer = 0;
+  private lurchElapsed = 99;
+  private bhopBufferTimer = 0;
   private currentEyeHeight = STAND_EYE_HEIGHT;
   private crouchBlend = 0;
   private movementState: MovementState = 'stand';
-  private keys = new Set<string>();
+  private activeInputs = new Set<string>();
 
   // Weapon, burst & Nemesis ramp-up state
   private ammo = 27;
@@ -215,7 +232,7 @@ export class AimEngine {
     const initialWeapon = getWeaponOrFallback(weapons, weaponId);
     this.weaponId = initialWeapon.id;
     this.armorTier = armorTier;
-    this.settings = { ...settings };
+    this.settings = { ...settings, keybinds: { ...settings.keybinds } };
     this.callbacks = callbacks;
     this.sound.setVolume(settings.soundVolume);
     this.ammo = initialWeapon.magSize;
@@ -269,21 +286,26 @@ export class AimEngine {
     return getWeaponOrFallback(this.weapons, this.weaponId);
   }
 
-  private isCrouchCode(code: string): boolean {
-    if (code === this.settings.crouchKey) return true;
-    // Always accept C and Left Ctrl as convenient secondary crouch keys
-    if (code === 'KeyC' || code === 'ControlLeft' || code === 'ControlRight') {
-      return true;
-    }
-    return false;
+  private isCrouchingEffective(): boolean {
+    return this.isCrouchHoldActive || this.isCrouchToggled;
   }
 
-  private isAnyCrouchKeyHeld(): boolean {
+  private isCodeBound(code: string): boolean {
+    const kb = this.settings.keybinds;
     return (
-      this.keys.has(this.settings.crouchKey) ||
-      this.keys.has('KeyC') ||
-      this.keys.has('ControlLeft') ||
-      this.keys.has('ControlRight')
+      code === kb.moveForward ||
+      code === kb.tapStrafe ||
+      code === kb.moveBackward ||
+      code === kb.moveLeft ||
+      code === kb.moveRight ||
+      code === kb.jump ||
+      code === kb.jumpAlt ||
+      code === kb.crouchHold ||
+      code === kb.crouchToggle ||
+      code === kb.reload ||
+      code === kb.weaponNext ||
+      code === kb.weaponPrev ||
+      code === kb.clearWall
     );
   }
 
@@ -318,7 +340,7 @@ export class AimEngine {
   }
 
   public updateSettings(next: UserSettings) {
-    this.settings = { ...next };
+    this.settings = { ...next, keybinds: { ...next.keybinds } };
     this.sound.setVolume(next.soundVolume);
     this.updateCameraFov();
     this.emitHud();
@@ -355,6 +377,14 @@ export class AimEngine {
     this.buildViewmodel(next);
     this.callbacks.onWeaponChange(next.id);
     this.emitHud();
+  }
+
+  private cycleWeapon(delta: 1 | -1) {
+    if (this.weapons.length === 0) return;
+    const idx = this.weapons.findIndex((w) => w.id === this.weaponId);
+    const safeIdx = idx >= 0 ? idx : 0;
+    const nextIdx = (safeIdx + delta + this.weapons.length) % this.weapons.length;
+    this.setWeapon(this.weapons[nextIdx].id);
   }
 
   public clearRecoilWall() {
@@ -395,10 +425,13 @@ export class AimEngine {
     this.playerVel.set(0, 0, 0);
     this.jumpOffsetY = 0;
     this.isGrounded = true;
-    this.isCrouching = false;
+    this.isCrouchHoldActive = false;
+    this.isCrouchToggled = false;
     this.isSliding = false;
     this.slideTimer = 0;
     this.slideCooldown = 0;
+    this.lurchElapsed = 99;
+    this.bhopBufferTimer = 0;
     this.currentEyeHeight = STAND_EYE_HEIGHT;
     this.crouchBlend = 0;
     this.cameraRoll = 0;
@@ -506,7 +539,6 @@ export class AimEngine {
     upperAccent.position.set(0, 5.2, -35.4);
     this.scene.add(upperAccent);
 
-    // Subtle chest-height cover blocks at side edges to give visual reference when crouching/strafing
     const pillarMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
       roughness: 0.75,
@@ -844,15 +876,17 @@ export class AimEngine {
       baseZ: z,
       anchorX: x,
       strafeDir: Math.random() < 0.5 ? -1 : 1,
+      zWeaveDir: Math.random() < 0.5 ? -1 : 1,
       strafeSpeed:
         behavior === 'close_strafe'
-          ? 5.2
+          ? 4.6
           : behavior === 'mid_tracking'
-            ? 5.8
+            ? 5.2
             : behavior === 'flick_switch'
               ? 2.8
               : 0,
-      dirTimer: 0.4 + Math.random() * 0.6,
+      dirTimer: 0.45 + Math.random() * 0.65,
+      microStrafeCount: 0,
       crouchTimer: 0.7 + Math.random() * 1.1,
       isCrouching: false,
       crouchAmount: 0,
@@ -882,12 +916,17 @@ export class AimEngine {
     t.armorMat.emissiveIntensity = 0.28;
 
     if (t.behavior === 'close_strafe') {
-      t.pos.set((Math.random() - 0.5) * 8, 0, -4.5 - Math.random() * 2.5);
+      const z = -4.5 - Math.random() * 2.5;
+      t.pos.set((Math.random() - 0.5) * 8, 0, z);
+      t.baseZ = z;
       t.vel.set(0, 0, 0);
       t.strafeDir = Math.random() < 0.5 ? -1 : 1;
-      t.dirTimer = 0.35 + Math.random() * 0.45;
+      t.dirTimer = 0.4 + Math.random() * 0.55;
+      t.microStrafeCount = 0;
     } else if (t.behavior === 'mid_tracking') {
-      t.pos.set((Math.random() - 0.5) * 14, 0, -18 - Math.random() * 6);
+      const z = -18 - Math.random() * 6;
+      t.pos.set((Math.random() - 0.5) * 14, 0, z);
+      t.baseZ = z;
       t.vel.set(0, 0, 0);
       t.strafeDir = Math.random() < 0.5 ? -1 : 1;
       t.dirTimer = 1.1 + Math.random() * 1.2;
@@ -948,6 +987,152 @@ export class AimEngine {
     this.bannerTimer = 1.25;
   }
 
+  // --- Unified Input Dispatch (Keyboard + Mouse Side Buttons + Scroll Wheel) ---
+  private triggerJump() {
+    if (this.isGrounded) {
+      const wasSlide = this.isSliding;
+      this.isSliding = false;
+      // Jumping clears toggle crouch (hold crouch stays active for b-hop!)
+      this.isCrouchToggled = false;
+      this.playerVel.y = wasSlide ? 6.65 : 6.2;
+      this.isGrounded = false;
+      this.lurchElapsed = 0;
+      this.bhopBufferTimer = 0;
+    } else {
+      // Buffer jump right before landing for crisp Apex Bunny-Hop
+      this.bhopBufferTimer = APEX_BHOP_BUFFER;
+    }
+  }
+
+  private triggerSlideIfEligible() {
+    const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    if (
+      this.isGrounded &&
+      !this.isSliding &&
+      this.slideCooldown <= 0 &&
+      horizSpeed >= 5.1
+    ) {
+      this.isSliding = true;
+      this.slideTimer = 0.82;
+      this.slideCooldown = 1.75;
+      const boostDir = new THREE.Vector3(this.playerVel.x, 0, this.playerVel.z).normalize();
+      this.playerVel.x = boostDir.x * APEX_SLIDE_PEAK_SPEED;
+      this.playerVel.z = boostDir.z * APEX_SLIDE_PEAK_SPEED;
+    }
+  }
+
+  /**
+   * Authentic Apex Legends Lurch mechanic:
+   * Within 0.42s after jumping, each fresh directional input (or WheelUp tap-strafe)
+   * redirects horizontal velocity cleanly toward the desired direction with decay.
+   */
+  private applyApexLurch(dirKind: 'fwd' | 'back' | 'left' | 'right', isWheelTap = false) {
+    if (this.isGrounded || this.lurchElapsed > APEX_LURCH_WINDOW) return;
+
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const lurchDir = new THREE.Vector3();
+
+    if (dirKind === 'fwd') {
+      lurchDir.add(fwd);
+      // Include held A/D during tap-strafe wheel ticks for silky 90-180° turns
+      const kb = this.settings.keybinds;
+      if (this.activeInputs.has(kb.moveLeft)) lurchDir.addScaledVector(rgt, -0.55);
+      if (this.activeInputs.has(kb.moveRight)) lurchDir.addScaledVector(rgt, 0.55);
+    } else if (dirKind === 'back') {
+      lurchDir.sub(fwd);
+    } else if (dirKind === 'left') {
+      lurchDir.sub(rgt);
+    } else if (dirKind === 'right') {
+      lurchDir.add(rgt);
+    }
+    if (lurchDir.lengthSq() === 0) return;
+    lurchDir.normalize();
+
+    const decay = Math.max(0.12, 1 - this.lurchElapsed / APEX_LURCH_WINDOW);
+    const strength = (isWheelTap ? 0.26 : 0.34) * decay;
+    const currentSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+
+    if (currentSpeed < 0.2) {
+      this.playerVel.x = lurchDir.x * 3.8;
+      this.playerVel.z = lurchDir.z * 3.8;
+      return;
+    }
+
+    const curDir = new THREE.Vector3(this.playerVel.x / currentSpeed, 0, this.playerVel.z / currentSpeed);
+    const newDir = curDir
+      .multiplyScalar(1 - strength)
+      .addScaledVector(lurchDir, strength)
+      .normalize();
+
+    // Real Apex tap-strafes preserve ~97-99% of slide-jump speed
+    const preservedSpeed = Math.max(APEX_COMBAT_STRAFE_SPEED, currentSpeed * (isWheelTap ? 0.988 : 0.965));
+    this.playerVel.x = newDir.x * preservedSpeed;
+    this.playerVel.z = newDir.z * preservedSpeed;
+  }
+
+  private handleInputPress(code: string, isRepeat: boolean, isWheel = false) {
+    const kb = this.settings.keybinds;
+
+    // Air lurch / Tap-strafe on fresh directional press or scroll tick
+    if (!isRepeat) {
+      if (code === kb.tapStrafe) {
+        this.applyApexLurch('fwd', isWheel);
+      } else if (code === kb.moveForward) {
+        this.applyApexLurch('fwd', false);
+      } else if (code === kb.moveBackward) {
+        this.applyApexLurch('back', false);
+      } else if (code === kb.moveLeft) {
+        this.applyApexLurch('left', false);
+      } else if (code === kb.moveRight) {
+        this.applyApexLurch('right', false);
+      }
+    }
+
+    if (code === kb.jump || code === kb.jumpAlt) {
+      if (!isRepeat) this.triggerJump();
+    }
+    if (code === kb.crouchHold && !isWheel) {
+      if (!isRepeat) {
+        this.triggerSlideIfEligible();
+        this.isCrouchHoldActive = true;
+      }
+    }
+    if (code === kb.crouchToggle && !isWheel) {
+      if (!isRepeat) {
+        if (this.isCrouchToggled) {
+          this.isCrouchToggled = false;
+          if (!this.isCrouchHoldActive) this.isSliding = false;
+        } else {
+          this.triggerSlideIfEligible();
+          this.isCrouchToggled = true;
+        }
+      }
+    }
+    if (code === kb.reload && !isRepeat) {
+      this.startReload();
+    }
+    if (code === kb.weaponNext && !isRepeat) {
+      this.cycleWeapon(1);
+    }
+    if (code === kb.weaponPrev && !isRepeat) {
+      this.cycleWeapon(-1);
+    }
+    if (code === kb.clearWall && !isRepeat && this.modeId === 'firing_range') {
+      this.clearRecoilWall();
+    }
+  }
+
+  private handleInputRelease(code: string) {
+    const kb = this.settings.keybinds;
+    if (code === kb.crouchHold) {
+      this.isCrouchHoldActive = false;
+      if (!this.isCrouchToggled) {
+        this.isSliding = false;
+      }
+    }
+  }
+
   private onResize = () => {
     if (this.disposed) return;
     const w = this.container.clientWidth;
@@ -963,9 +1148,10 @@ export class AimEngine {
     if (!locked) {
       this.isMouseDown = false;
       this.isAds = false;
-      this.isCrouching = false;
+      this.isCrouchHoldActive = false;
+      this.isCrouchToggled = false;
       this.isSliding = false;
-      this.keys.clear();
+      this.activeInputs.clear();
     } else if (!this.sessionActive && !this.sessionEnded) {
       this.sessionActive = true;
     }
@@ -1011,6 +1197,12 @@ export class AimEngine {
       } else {
         this.isAds = true;
       }
+    } else if (e.button === 1 || e.button === 3 || e.button === 4) {
+      e.preventDefault();
+      const code = `Mouse${e.button}`;
+      const wasDown = this.activeInputs.has(code);
+      this.activeInputs.add(code);
+      this.handleInputPress(code, wasDown, false);
     }
   };
 
@@ -1019,6 +1211,10 @@ export class AimEngine {
       this.isMouseDown = false;
     } else if (e.button === 2 && this.settings.adsMode === 'hold') {
       this.isAds = false;
+    } else if (e.button === 1 || e.button === 3 || e.button === 4) {
+      const code = `Mouse${e.button}`;
+      this.activeInputs.delete(code);
+      this.handleInputRelease(code);
     }
   };
 
@@ -1027,142 +1223,49 @@ export class AimEngine {
   };
 
   private onWheel = (e: WheelEvent) => {
-    if (!this.isPointerLocked || this.sessionEnded || this.weapons.length === 0)
-      return;
-    const idx = this.weapons.findIndex((w) => w.id === this.weaponId);
-    const safeIdx = idx >= 0 ? idx : 0;
-    const nextIdx =
-      (safeIdx + (e.deltaY > 0 ? 1 : -1) + this.weapons.length) %
-      this.weapons.length;
-    this.setWeapon(this.weapons[nextIdx].id);
+    if (!this.isPointerLocked || this.sessionEnded) return;
+    const code = e.deltaY < 0 ? 'WheelUp' : 'WheelDown';
+    this.handleInputPress(code, false, true);
   };
-
-  private triggerCrouchStart() {
-    const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
-    // Initiate Apex slide when moving fast on ground and slide isn't fatigued
-    if (
-      this.isGrounded &&
-      !this.isSliding &&
-      this.slideCooldown <= 0 &&
-      horizSpeed >= 5.0
-    ) {
-      this.isSliding = true;
-      this.slideTimer = 0.78;
-      this.slideCooldown = 1.55;
-      const boostDir = new THREE.Vector3(this.playerVel.x, 0, this.playerVel.z).normalize();
-      this.playerVel.x = boostDir.x * 9.8;
-      this.playerVel.z = boostDir.z * 9.8;
-    }
-    this.isCrouching = true;
-  }
-
-  private applyAirLurch(code: string) {
-    if (this.isGrounded || this.lurchWindowTimer <= 0) return;
-    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    const lurchDir = new THREE.Vector3();
-    if (code === 'KeyW') lurchDir.add(fwd);
-    else if (code === 'KeyS') lurchDir.sub(fwd);
-    else if (code === 'KeyD') lurchDir.add(rgt);
-    else if (code === 'KeyA') lurchDir.sub(rgt);
-    if (lurchDir.lengthSq() === 0) return;
-
-    const currentSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
-    const blend = 0.34;
-    const newDir = new THREE.Vector3(this.playerVel.x, 0, this.playerVel.z)
-      .normalize()
-      .multiplyScalar(1 - blend)
-      .addScaledVector(lurchDir.normalize(), blend)
-      .normalize();
-    const keptSpeed = Math.max(5.2, currentSpeed * 0.96);
-    this.playerVel.x = newDir.x * keptSpeed;
-    this.playerVel.z = newDir.z * keptSpeed;
-  }
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (!this.isPointerLocked || this.sessionEnded) return;
     const code = e.code;
 
-    // Prevent browser shortcuts (Space scroll, Ctrl+R/A/S/D, Tab focus) during gameplay
     if (
+      this.isCodeBound(code) ||
       code === 'Space' ||
       code === 'Tab' ||
-      code === 'KeyW' ||
-      code === 'KeyA' ||
-      code === 'KeyS' ||
-      code === 'KeyD' ||
-      code === 'KeyC' ||
-      code === 'KeyR' ||
-      code === 'KeyG' ||
-      code === 'ControlLeft' ||
-      code === 'ControlRight' ||
-      code === 'ShiftLeft' ||
       /^Digit[0-9]$/.test(code)
     ) {
       e.preventDefault();
     }
 
-    const wasDown = this.keys.has(code);
-    this.keys.add(code);
+    const wasDown = this.activeInputs.has(code);
+    this.activeInputs.add(code);
 
-    // Apex MnK tap-strafe / directional lurch on fresh directional press shortly after jump
-    if (
-      !wasDown &&
-      (code === 'KeyW' || code === 'KeyA' || code === 'KeyS' || code === 'KeyD')
-    ) {
-      this.applyAirLurch(code);
+    // Direct 1-0 weapon slot selection (only if digit isn't rebound to another action)
+    if (!this.isCodeBound(code)) {
+      if (/^Digit[1-9]$/.test(code)) {
+        const slot = Number(code.slice(5)) - 1;
+        if (slot >= 0 && slot < this.weapons.length) {
+          this.setWeapon(this.weapons[slot].id);
+        }
+        return;
+      }
+      if (code === 'Digit0' && this.weapons.length >= 10) {
+        this.setWeapon(this.weapons[9].id);
+        return;
+      }
     }
 
-    if (code === 'Space' && this.isGrounded) {
-      // Slide-jump preserves extra horizontal speed and clears slide state
-      const wasSlide = this.isSliding;
-      this.isSliding = false;
-      if (this.settings.crouchMode === 'toggle') {
-        this.isCrouching = false;
-      }
-      this.playerVel.y = wasSlide ? 6.6 : 6.2;
-      this.isGrounded = false;
-      this.lurchWindowTimer = 0.45;
-    } else if (code === 'KeyR') {
-      this.startReload();
-    } else if (/^Digit[1-9]$/.test(code)) {
-      const slot = Number(code.slice(5)) - 1;
-      if (slot >= 0 && slot < this.weapons.length) {
-        this.setWeapon(this.weapons[slot].id);
-      }
-    } else if (code === 'Digit0' && this.weapons.length >= 10) {
-      this.setWeapon(this.weapons[9].id);
-    } else if (this.isCrouchCode(code)) {
-      if (this.settings.crouchMode === 'toggle') {
-        if (!wasDown && !e.repeat) {
-          if (this.isCrouching) {
-            this.isCrouching = false;
-            this.isSliding = false;
-          } else {
-            this.triggerCrouchStart();
-          }
-        }
-      } else {
-        if (!wasDown) {
-          this.triggerCrouchStart();
-        } else {
-          this.isCrouching = true;
-        }
-      }
-    } else if (code === 'KeyG' && this.modeId === 'firing_range') {
-      this.clearRecoilWall();
-    }
+    this.handleInputPress(code, wasDown || e.repeat, false);
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
     const code = e.code;
-    this.keys.delete(code);
-    if (this.isCrouchCode(code) && this.settings.crouchMode === 'hold') {
-      if (!this.isAnyCrouchKeyHeld()) {
-        this.isCrouching = false;
-        this.isSliding = false;
-      }
-    }
+    this.activeInputs.delete(code);
+    this.handleInputRelease(code);
   };
 
   private bindEvents() {
@@ -1218,7 +1321,6 @@ export class AimEngine {
 
     this.ammo--;
     if (weapon.burstCount > 1 && isFinalBurstRound) {
-      // Nemesis energy charge speeds up inter-burst delay up to ~52% faster at 100%
       if (weapon.hasRampUp) {
         this.nemesisCharge = Math.min(1, this.nemesisCharge + 0.165);
         this.timeSinceNemesisBurst = 0;
@@ -1251,9 +1353,8 @@ export class AimEngine {
       this.vmRecoilPitch + (weapon.isAuto ? 0.03 : 0.095)
     );
 
-    // Apex hipfire tightening while crouched on ground!
     let spreadDeg = this.isAds ? weapon.adsSpreadDeg : weapon.hipSpreadDeg;
-    if (!this.isAds && this.isCrouching && this.isGrounded) {
+    if (!this.isAds && this.isCrouchingEffective() && this.isGrounded) {
       spreadDeg *= 0.65;
     }
     if (weapon.hasChoke && this.isAds) {
@@ -1662,20 +1763,33 @@ export class AimEngine {
     this.currentSmoothingFactor = Math.max(0, Math.min(1, raw));
   }
 
+  /**
+   * Authentic Source Engine / Apex Legends movement physics:
+   * - Ground friction (sv_friction + stopSpeed) + directional accelerate
+   * - Auto-sprint forward when not ADS/firing/crouching; combat strafe speed otherwise
+   * - Slide burst + Slide-Jump + Bunny-Hop momentum preservation
+   * - True Source air-strafing (low airWishCap, high sv_airaccelerate)
+   */
   private updatePlayerMovement(dt: number) {
     const weapon = this.getActiveWeapon();
+    const kb = this.settings.keybinds;
+    const crouching = this.isCrouchingEffective();
+
     let forwardInput = 0;
     let rightInput = 0;
-    if (this.keys.has('KeyW')) forwardInput += 1;
-    if (this.keys.has('KeyS')) forwardInput -= 1;
-    if (this.keys.has('KeyD')) rightInput += 1;
-    if (this.keys.has('KeyA')) rightInput -= 1;
+    if (this.activeInputs.has(kb.moveForward)) forwardInput += 1;
+    if (this.activeInputs.has(kb.moveBackward)) forwardInput -= 1;
+    if (this.activeInputs.has(kb.moveRight)) rightInput += 1;
+    if (this.activeInputs.has(kb.moveLeft)) rightInput -= 1;
 
     if (this.slideCooldown > 0) {
       this.slideCooldown = Math.max(0, this.slideCooldown - dt);
     }
-    if (this.lurchWindowTimer > 0) {
-      this.lurchWindowTimer = Math.max(0, this.lurchWindowTimer - dt);
+    if (this.bhopBufferTimer > 0) {
+      this.bhopBufferTimer = Math.max(0, this.bhopBufferTimer - dt);
+    }
+    if (!this.isGrounded) {
+      this.lurchElapsed += dt;
     }
 
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
@@ -1691,73 +1805,108 @@ export class AimEngine {
     if (this.isGrounded) {
       if (this.isSliding) {
         this.slideTimer -= dt;
-        // Low-friction slide deceleration + slight lateral steer
-        const friction = Math.exp(-2.15 * dt);
+        // Authentic low-friction slide decay + subtle directional steering
+        const friction = Math.exp(-1.95 * dt);
         this.playerVel.x *= friction;
         this.playerVel.z *= friction;
         if (rightInput !== 0) {
-          this.playerVel.addScaledVector(rgt, rightInput * 3.8 * dt);
+          this.playerVel.addScaledVector(rgt, rightInput * 4.2 * dt);
         }
         const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
-        if (this.slideTimer <= 0 || horizSpeed < 3.4 || !this.isCrouching) {
+        if (this.slideTimer <= 0 || horizSpeed < 3.1 || !crouching) {
           this.isSliding = false;
         }
       } else {
-        // Crisp Apex ground strafe & crouch-strafe
-        let targetSpeed = 6.6;
-        if (this.isCrouching) {
-          targetSpeed *= 0.56;
-        }
-        if (this.isAds) {
-          targetSpeed *= weapon.adsStrafeMult;
+        // Step 1: Source Engine ground friction
+        const curSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+        if (curSpeed > 0.001) {
+          const control = Math.max(curSpeed, APEX_STOP_SPEED);
+          const drop = control * APEX_GROUND_FRICTION * dt;
+          const nextSpeed = Math.max(0, curSpeed - drop);
+          const ratio = nextSpeed / curSpeed;
+          this.playerVel.x *= ratio;
+          this.playerVel.z *= ratio;
         }
 
-        const groundAccel = wishDir.lengthSq() > 0 ? 28 : 22;
-        const targetVx = wishDir.x * targetSpeed;
-        const targetVz = wishDir.z * targetSpeed;
-        const blend = Math.min(1, groundAccel * dt);
-        this.playerVel.x += (targetVx - this.playerVel.x) * blend;
-        this.playerVel.z += (targetVz - this.playerVel.z) * blend;
+        // Step 2: Apex wish speed (auto-sprint forward when not firing/ADS/crouching)
+        const recentlyFired = this.timeSinceLastShot < 0.28 || this.isMouseDown;
+        let wishSpeed = APEX_COMBAT_STRAFE_SPEED;
+        if (crouching) {
+          wishSpeed = APEX_CROUCH_SPEED;
+        } else if (this.isAds) {
+          wishSpeed = APEX_COMBAT_STRAFE_SPEED * weapon.adsStrafeMult;
+        } else if (forwardInput > 0 && !recentlyFired && !this.isReloading) {
+          wishSpeed = APEX_SPRINT_SPEED;
+        }
+
+        // Step 3: Source Engine directional ground acceleration
+        if (wishDir.lengthSq() > 0) {
+          const currentProj =
+            this.playerVel.x * wishDir.x + this.playerVel.z * wishDir.z;
+          const addSpeed = wishSpeed - currentProj;
+          if (addSpeed > 0) {
+            const accelSpeed = Math.min(
+              addSpeed,
+              APEX_GROUND_ACCEL * wishSpeed * dt
+            );
+            this.playerVel.x += wishDir.x * accelSpeed;
+            this.playerVel.z += wishDir.z * accelSpeed;
+          }
+        }
       }
     } else {
-      // Source Engine Air-Strafing: curve mid-air smoothly when strafing + turning mouse
+      // Source Engine Air-Strafe: low wish cap + high air accelerate
+      // Curves velocity cleanly when holding A/D perpendicular to velocity while turning mouse!
       if (wishDir.lengthSq() > 0) {
         const currentProj =
           this.playerVel.x * wishDir.x + this.playerVel.z * wishDir.z;
-        const airWishCap = 2.6;
-        const addSpeed = airWishCap - currentProj;
+        const addSpeed = APEX_AIR_WISH_CAP - currentProj;
         if (addSpeed > 0) {
-          const accelSpeed = Math.min(addSpeed, 22 * dt);
+          const accelSpeed = Math.min(
+            addSpeed,
+            APEX_AIR_ACCEL * APEX_AIR_WISH_CAP * dt
+          );
           this.playerVel.x += wishDir.x * accelSpeed;
           this.playerVel.z += wishDir.z * accelSpeed;
         }
       }
-      // Cap extreme airborne speed inside training bay
       const horiz = Math.hypot(this.playerVel.x, this.playerVel.z);
-      if (horiz > 10.5) {
-        const s = 10.5 / horiz;
+      if (horiz > 10.6) {
+        const s = 10.6 / horiz;
         this.playerVel.x *= s;
         this.playerVel.z *= s;
       }
     }
 
-    // Vertical jump / gravity physics decoupled from grounded eye height!
+    // Vertical jump / gravity physics decoupled from grounded eye height
     if (!this.isGrounded) {
-      this.playerVel.y -= 18.5 * dt;
+      this.playerVel.y -= 18.8 * dt;
       this.jumpOffsetY += this.playerVel.y * dt;
       if (this.jumpOffsetY <= 0) {
         this.jumpOffsetY = 0;
         this.playerVel.y = 0;
         this.isGrounded = true;
-        // Landing while holding crouch at speed initiates a momentum slide
-        if (
-          this.isCrouching &&
+
+        const landingSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+        // Bunny-Hop execution: jump buffered on landing preserves horizontal speed!
+        if (this.bhopBufferTimer > 0) {
+          this.bhopBufferTimer = 0;
+          this.isGrounded = false;
+          this.lurchElapsed = 0;
+          this.playerVel.y = 6.25;
+          if (landingSpeed > APEX_COMBAT_STRAFE_SPEED) {
+            this.playerVel.x *= 0.945;
+            this.playerVel.z *= 0.945;
+          }
+        } else if (
+          crouching &&
           this.slideCooldown <= 0 &&
-          Math.hypot(this.playerVel.x, this.playerVel.z) >= 5.4
+          landingSpeed >= 5.2
         ) {
+          // Landing while holding crouch at speed chains smoothly into a slide
           this.isSliding = true;
-          this.slideTimer = 0.65;
-          this.slideCooldown = 1.5;
+          this.slideTimer = 0.68;
+          this.slideCooldown = 1.65;
         }
       }
     }
@@ -1785,28 +1934,30 @@ export class AimEngine {
     // Instant, snappy grounded eye-height transition for crouch-spam & slide
     const targetEye = this.isSliding
       ? SLIDE_EYE_HEIGHT
-      : this.isCrouching
+      : crouching
         ? CROUCH_EYE_HEIGHT
         : STAND_EYE_HEIGHT;
     this.currentEyeHeight +=
       (targetEye - this.currentEyeHeight) * Math.min(1, 26 * dt);
     this.crouchBlend +=
-      ((this.isCrouching || this.isSliding ? 1 : 0) - this.crouchBlend) *
+      ((crouching || this.isSliding ? 1 : 0) - this.crouchBlend) *
       Math.min(1, 22 * dt);
 
     this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
 
-    // Subtle tactical camera roll on lateral strafe & slide
+    // Subtle velocity-driven lateral roll for authentic strafe & slide feel
+    const lateralSpeed = this.playerVel.x * rgt.x + this.playerVel.z * rgt.z;
+    const normLat = Math.max(-1, Math.min(1, lateralSpeed / 5.5));
     const targetRoll = this.isSliding
-      ? -0.036 * (rightInput === 0 ? 1 : rightInput)
-      : -0.014 * rightInput;
+      ? -0.036 * (rightInput === 0 ? Math.sign(normLat || 1) : rightInput)
+      : -0.015 * normLat;
     this.cameraRoll += (targetRoll - this.cameraRoll) * Math.min(1, 14 * dt);
 
     this.movementState = !this.isGrounded
       ? 'air'
       : this.isSliding
         ? 'slide'
-        : this.isCrouching
+        : crouching
           ? 'crouch'
           : 'stand';
 
@@ -1829,7 +1980,6 @@ export class AimEngine {
       this.chokeProgress = Math.max(0, this.chokeProgress - dt * 2.5);
     }
 
-    // Nemesis energy charge decay after 5 seconds idle (15% per second)
     this.timeSinceNemesisBurst += dt;
     if (this.timeSinceNemesisBurst > 5.0 && this.nemesisCharge > 0) {
       this.nemesisCharge = Math.max(0, this.nemesisCharge - 0.15 * dt);
@@ -1861,15 +2011,11 @@ export class AimEngine {
 
     if (!this.isReloading && this.fireCooldown <= 0) {
       if (weapon.burstCount > 1) {
-        // Continue an active burst regardless of trigger release
         if (this.burstRemaining > 0) {
           this.burstRemaining--;
           const isFinal = this.burstRemaining === 0 || this.ammo <= 1;
           this.fireShot(isFinal);
-        } else if (
-          (weapon.isAuto && this.isMouseDown) ||
-          this.burstQueued
-        ) {
+        } else if ((weapon.isAuto && this.isMouseDown) || this.burstQueued) {
           this.burstQueued = false;
           const count = Math.min(weapon.burstCount, this.ammo);
           if (count > 0) {
@@ -1892,45 +2038,81 @@ export class AimEngine {
     }
   }
 
+  /**
+   * Source-style dummy strafe physics with realistic Apex 1v1 inertia,
+   * bias-strafes + rapid micro-strafes, subtle Z-axis diagonal weaving,
+   * and crouch-speed coupling.
+   */
   private updateTargets(dt: number) {
     for (const t of this.targets) {
       if (t.behavior === 'close_strafe') {
         t.dirTimer -= dt;
         if (t.dirTimer <= 0) {
           t.strafeDir = -t.strafeDir;
-          t.strafeSpeed = 4.6 + Math.random() * 2.1;
-          t.dirTimer = 0.26 + Math.random() * 0.62;
+          if (t.microStrafeCount > 0) {
+            // Short unpredictable micro-strafes (0.20-0.34s)
+            t.microStrafeCount--;
+            t.strafeSpeed = 4.3 + Math.random() * 0.9;
+            t.dirTimer = 0.20 + Math.random() * 0.14;
+          } else if (Math.random() < 0.35) {
+            // Trigger 2-3 rapid micro-strafes
+            t.microStrafeCount = 1 + Math.floor(Math.random() * 2);
+            t.strafeSpeed = 4.4 + Math.random() * 0.8;
+            t.dirTimer = 0.22 + Math.random() * 0.12;
+          } else {
+            // Longer bias-strafe leg (0.55-1.15s) like real Apex mirror/anti-mirror fights
+            t.strafeSpeed = 4.2 + Math.random() * 1.1;
+            t.dirTimer = 0.55 + Math.random() * 0.6;
+          }
+          if (Math.random() < 0.4) {
+            t.zWeaveDir = -t.zWeaveDir;
+          }
         }
         if (t.pos.x < -7.5) t.strafeDir = 1;
         if (t.pos.x > 7.5) t.strafeDir = -1;
+        if (t.pos.z < t.baseZ - 1.3) t.zWeaveDir = 1;
+        if (t.pos.z > t.baseZ + 1.3) t.zWeaveDir = -1;
 
-        const targetVx = t.strafeDir * t.strafeSpeed;
-        t.vel.x += (targetVx - t.vel.x) * Math.min(1, 14 * dt);
-        t.pos.x += t.vel.x * dt;
-
+        // Crouch spam with realistic Apex crouch-walk speed reduction (~60%)
         t.crouchTimer -= dt;
         if (t.crouchTimer <= 0) {
           t.isCrouching = !t.isCrouching;
           t.crouchTimer = t.isCrouching
-            ? 0.22 + Math.random() * 0.35
-            : 0.55 + Math.random() * 1.1;
+            ? 0.20 + Math.random() * 0.30
+            : 0.60 + Math.random() * 1.15;
         }
         t.crouchAmount +=
-          ((t.isCrouching ? 1 : 0) - t.crouchAmount) * Math.min(1, 14 * dt);
-        t.bodyRoot.scale.y = 1 - t.crouchAmount * 0.26;
+          ((t.isCrouching ? 1 : 0) - t.crouchAmount) * Math.min(1, 18 * dt);
+        t.bodyRoot.scale.y = 1 - t.crouchAmount * 0.28;
+
+        // Source-style friction + accel for realistic reversal inertia
+        const effectiveSpeed = t.strafeSpeed * (1 - t.crouchAmount * 0.38);
+        const wishVx = t.strafeDir * effectiveSpeed;
+        const wishVz = t.zWeaveDir * (effectiveSpeed * 0.24);
+        const accel = 11.5 * dt;
+        t.vel.x += (wishVx - t.vel.x) * Math.min(1, accel);
+        t.vel.z += (wishVz - t.vel.z) * Math.min(1, accel * 0.7);
+        t.pos.x += t.vel.x * dt;
+        t.pos.z += t.vel.z * dt;
       } else if (t.behavior === 'mid_tracking') {
         t.dirTimer -= dt;
         if (t.dirTimer <= 0) {
           t.strafeDir = -t.strafeDir;
-          t.strafeSpeed = 5.0 + Math.random() * 2.2;
-          t.dirTimer = 1.05 + Math.random() * 1.35;
+          t.strafeSpeed = 4.6 + Math.random() * 1.9;
+          t.dirTimer = 1.0 + Math.random() * 1.4;
+          if (Math.random() < 0.5) t.zWeaveDir = -t.zWeaveDir;
         }
         if (t.pos.x < -12.5) t.strafeDir = 1;
         if (t.pos.x > 12.5) t.strafeDir = -1;
+        if (t.pos.z < t.baseZ - 1.5) t.zWeaveDir = 1;
+        if (t.pos.z > t.baseZ + 1.5) t.zWeaveDir = -1;
 
         const targetVx = t.strafeDir * t.strafeSpeed;
-        t.vel.x += (targetVx - t.vel.x) * Math.min(1, 10 * dt);
+        const targetVz = t.zWeaveDir * 0.9;
+        t.vel.x += (targetVx - t.vel.x) * Math.min(1, 9.5 * dt);
+        t.vel.z += (targetVz - t.vel.z) * Math.min(1, 6 * dt);
         t.pos.x += t.vel.x * dt;
+        t.pos.z += t.vel.z * dt;
       } else if (t.behavior === 'flick_switch') {
         t.dirTimer -= dt;
         if (t.dirTimer <= 0) {
@@ -2136,6 +2318,8 @@ export class AimEngine {
   private emitHud() {
     const mode = MODES[this.modeId];
     const weapon = this.getActiveWeapon();
+    const kb = this.settings.keybinds;
+    const crouching = this.isCrouchingEffective();
     const accuracy =
       this.shotsFired > 0 ? (this.shotsHit / this.shotsFired) * 100 : 0;
     const headshotRate =
@@ -2146,7 +2330,7 @@ export class AimEngine {
     let dynSpread = 0;
     if (this.settings.crosshairDynamic) {
       const hipFactor = 1 - this.adsBlend;
-      const crouchTighten = this.isCrouching && this.isGrounded ? 0.65 : 1.0;
+      const crouchTighten = crouching && this.isGrounded ? 0.65 : 1.0;
       dynSpread =
         hipFactor *
           crouchTighten *
@@ -2168,15 +2352,15 @@ export class AimEngine {
         ? 1 - Math.max(0, this.reloadTimer / weapon.reloadSec)
         : 0,
       isAds: this.isAds,
-      isCrouching: this.isCrouching,
+      isCrouching: crouching,
       movementState: this.movementState,
       moveSpeedMps: Number(moveSpeed.toFixed(1)),
       activeKeys: {
-        w: this.keys.has('KeyW'),
-        a: this.keys.has('KeyA'),
-        s: this.keys.has('KeyS'),
-        d: this.keys.has('KeyD'),
-        crouch: this.isCrouching || this.isSliding,
+        w: this.activeInputs.has(kb.moveForward),
+        a: this.activeInputs.has(kb.moveLeft),
+        s: this.activeInputs.has(kb.moveBackward),
+        d: this.activeInputs.has(kb.moveRight),
+        crouch: crouching || this.isSliding,
         jump: !this.isGrounded,
       },
       nemesisCharge: this.nemesisCharge,

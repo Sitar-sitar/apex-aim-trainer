@@ -150,15 +150,9 @@
           "description": "ADS activation behavior",
           "pattern": "^(hold|toggle)$"
         },
-        "crouchMode": {
-          "type": "string",
-          "description": "Crouch activation behavior",
-          "pattern": "^(hold|toggle)$"
-        },
-        "crouchKey": {
-          "type": "string",
-          "description": "Primary crouch keybinding",
-          "pattern": "^(KeyC|ControlLeft|ShiftLeft)$"
+        "keybinds": {
+          "type": "object",
+          "description": "13-action MnK keybinding map (moveForward, tapStrafe, moveBackward, moveLeft, moveRight, jump, jumpAlt, crouchHold, crouchToggle, reload, weaponNext, weaponPrev, clearWall)"
         },
         "recoilEnabled": {
           "type": "boolean",
@@ -223,8 +217,7 @@
         "mouseDpi",
         "fov",
         "adsMode",
-        "crouchMode",
-        "crouchKey",
+        "keybinds",
         "recoilEnabled",
         "recoilSmoothingEnabled",
         "soundVolume",

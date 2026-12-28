@@ -19,10 +19,25 @@ export interface RecoilStep {
 export type ArmorTier = 'white' | 'blue' | 'purple' | 'red';
 
 export type AdsMode = 'hold' | 'toggle';
-export type CrouchMode = 'hold' | 'toggle';
-export type CrouchKey = 'KeyC' | 'ControlLeft' | 'ShiftLeft';
 export type DamageNumberMode = 'stacking' | 'floating';
 export type MovementState = 'stand' | 'crouch' | 'slide' | 'air';
+
+export type KeybindAction =
+  | 'moveForward'
+  | 'tapStrafe'
+  | 'moveBackward'
+  | 'moveLeft'
+  | 'moveRight'
+  | 'jump'
+  | 'jumpAlt'
+  | 'crouchHold'
+  | 'crouchToggle'
+  | 'reload'
+  | 'weaponNext'
+  | 'weaponPrev'
+  | 'clearWall';
+
+export type Keybinds = Record<KeybindAction, string>;
 
 export interface UserSettings {
   apexSens: number;
@@ -30,8 +45,7 @@ export interface UserSettings {
   mouseDpi: number;
   fov: number;
   adsMode: AdsMode;
-  crouchMode: CrouchMode;
-  crouchKey: CrouchKey;
+  keybinds: Keybinds;
   recoilEnabled: boolean;
   recoilSmoothingEnabled: boolean;
   soundVolume: number;

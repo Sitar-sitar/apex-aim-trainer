@@ -3,6 +3,7 @@ import {
   Eraser,
   Flag,
   Home,
+  Keyboard,
   Maximize2,
   MousePointerClick,
   RotateCcw,
@@ -11,12 +12,12 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
+import { formatCompactKey, formatKeyCode } from '../data/keybinds';
 import { ARMOR_LIST, ARMOR_TIERS, MODES } from '../data/modes';
 import { getWeaponOrFallback } from '../data/weapons';
 import { AimEngine } from '../engine/aimEngine';
 import type {
   ArmorTier,
-  CrouchKey,
   LiveHudState,
   ModeId,
   SessionResult,
@@ -36,6 +37,7 @@ interface Props {
   onChangeArmor: (tier: ArmorTier) => void;
   onChangeWeapon: (weaponId: WeaponId) => void;
   onOpenSettings: () => void;
+  onOpenKeybinds: () => void;
   onOpenWeaponEditor: () => void;
   onSessionComplete: (result: SessionResult) => void;
   onExitToLobby: () => void;
@@ -81,12 +83,6 @@ const INITIAL_HUD: LiveHudState = {
   damagePopups: [],
 };
 
-function formatCrouchKeyLabel(key: CrouchKey): string {
-  if (key === 'ShiftLeft') return 'Shift / C';
-  if (key === 'ControlLeft') return 'Ctrl / C';
-  return 'C / Ctrl';
-}
-
 export const TrainingArena: React.FC<Props> = ({
   modeId,
   weapons,
@@ -96,6 +92,7 @@ export const TrainingArena: React.FC<Props> = ({
   onChangeArmor,
   onChangeWeapon,
   onOpenSettings,
+  onOpenKeybinds,
   onOpenWeaponEditor,
   onSessionComplete,
   onExitToLobby,
@@ -117,6 +114,7 @@ export const TrainingArena: React.FC<Props> = ({
   const mode = MODES[modeId];
   const activeWeapon = getWeaponOrFallback(weapons, hud.weaponId);
   const armorCfg = ARMOR_TIERS[armorTier];
+  const kb = settings.keybinds;
 
   useEffect(() => {
     const el = mountRef.current;
@@ -168,17 +166,17 @@ export const TrainingArena: React.FC<Props> = ({
         const nav = navigator as Navigator & {
           keyboard?: { lock?: (keys?: string[]) => Promise<void> };
         };
-        nav.keyboard?.lock?.([
-          'KeyW',
-          'KeyA',
-          'KeyS',
-          'KeyD',
-          'KeyC',
-          'KeyR',
-          'Space',
-          'ControlLeft',
-          'ShiftLeft',
-        ]).catch(() => {});
+        const lockKeys = Array.from(
+          new Set(
+            Object.values(kb).filter(
+              (c) =>
+                c !== 'None' &&
+                !c.startsWith('Mouse') &&
+                !c.startsWith('Wheel')
+            )
+          )
+        );
+        nav.keyboard?.lock?.(lockKeys).catch(() => {});
       }
     } catch {
       // Ignore fullscreen denials
@@ -427,29 +425,35 @@ export const TrainingArena: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Bottom-Center: Live MnK Crouch & Strafe Input Visualizer */}
+      {/* Bottom-Center: Dynamic Keybind & Source Strafe Speed HUD */}
       <div className="pointer-events-none fixed bottom-5 left-1/2 z-20 -translate-x-1/2 hidden sm:flex items-center gap-3 rounded-lg border border-slate-700/70 bg-[#0b0f18]/80 px-3.5 py-2 backdrop-blur-sm">
         <div className="flex flex-col items-center gap-1 font-mono-num text-[10px] font-bold">
           <div
-            className={`flex h-5 w-5 items-center justify-center rounded border ${
+            className={`flex h-5 min-w-[22px] px-1 items-center justify-center rounded border ${
               hud.activeKeys.w
                 ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4]'
                 : 'border-slate-700 bg-slate-900/90 text-slate-500'
             }`}
           >
-            W
+            {formatCompactKey(kb.moveForward)}
           </div>
           <div className="flex gap-1">
-            {(['a', 's', 'd'] as const).map((k) => (
+            {(
+              [
+                { k: 'a', code: kb.moveLeft },
+                { k: 's', code: kb.moveBackward },
+                { k: 'd', code: kb.moveRight },
+              ] as const
+            ).map(({ k, code }) => (
               <div
                 key={k}
-                className={`flex h-5 w-5 items-center justify-center rounded border uppercase ${
+                className={`flex h-5 min-w-[22px] px-1 items-center justify-center rounded border ${
                   hud.activeKeys[k]
                     ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4]'
                     : 'border-slate-700 bg-slate-900/90 text-slate-500'
                 }`}
               >
-                {k}
+                {formatCompactKey(code)}
               </div>
             ))}
           </div>
@@ -457,7 +461,7 @@ export const TrainingArena: React.FC<Props> = ({
 
         <div className="h-9 w-px bg-slate-800" />
 
-        <div className="flex flex-col gap-1 min-w-[82px]">
+        <div className="flex flex-col gap-1 min-w-[86px]">
           <span
             className={`rounded border px-2 py-0.5 text-center font-display text-[10px] font-bold uppercase tracking-wider ${stateBadgeColor}`}
           >
@@ -549,16 +553,14 @@ export const TrainingArena: React.FC<Props> = ({
               </span>
             ))}
             {weapons.length > 5 && (
-              <span className="text-[9px] text-slate-500">
-                +[6-0/ホイール]
-              </span>
+              <span className="text-[9px] text-slate-500">+[6-0]</span>
             )}
           </div>
         </div>
 
         {modeId === 'firing_range' && (
           <div className="text-[10px] text-slate-400 bg-[#0b0f18]/75 px-2.5 py-1 rounded border border-slate-800">
-            左の壁で弾痕確認 · [G] 壁クリア · [1-0/ホイール] 武器切替 · [ESC] メニュー
+            左の壁で弾痕確認 · [{formatKeyCode(kb.clearWall)}] 壁クリア · [1-0] 武器切替 · [ESC] メニュー
           </div>
         )}
       </div>
@@ -604,7 +606,7 @@ export const TrainingArena: React.FC<Props> = ({
             <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-lg border border-slate-800 bg-[#0b0f18] p-3">
                 <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  <span>武器切替 (1〜0 / ホイール)</span>
+                  <span>武器切替 (1〜0)</span>
                   <button
                     type="button"
                     onClick={onOpenWeaponEditor}
@@ -663,18 +665,52 @@ export const TrainingArena: React.FC<Props> = ({
               </div>
             </div>
 
+            {/* Dynamic Keybinds Cheat Sheet */}
             <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 rounded-lg bg-[#0b0f18] px-3 py-2.5 text-[11px] text-slate-400">
-              <span><strong className="text-slate-200">WASD</strong> ストレイフ</span>
+              <span>
+                <strong className="text-slate-200">
+                  {formatCompactKey(kb.moveForward)}
+                  {formatCompactKey(kb.moveLeft)}
+                  {formatCompactKey(kb.moveBackward)}
+                  {formatCompactKey(kb.moveRight)}
+                </strong>{' '}
+                ストレイフ
+              </span>
               <span>
                 <strong className="text-amber-300">
-                  {formatCrouchKeyLabel(settings.crouchKey)}
+                  {formatKeyCode(kb.crouchHold)}
+                  {kb.crouchToggle !== 'None'
+                    ? ` / ${formatKeyCode(kb.crouchToggle)}`
+                    : ''}
                 </strong>{' '}
-                しゃがみ / スライディング
+                しゃがみ・スライド
               </span>
-              <span><strong className="text-slate-200">Space</strong> ジャンプ / エアストレイフ</span>
-              <span><strong className="text-slate-200">左/右クリック</strong> 射撃 / ADS</span>
-              <span><strong className="text-slate-200">R</strong> リロード</span>
-              <span><strong className="text-slate-200">ESC</strong> 一時停止</span>
+              <span>
+                <strong className="text-slate-200">
+                  {formatKeyCode(kb.jump)}
+                  {kb.jumpAlt !== 'None'
+                    ? ` / ${formatKeyCode(kb.jumpAlt)}`
+                    : ''}
+                </strong>{' '}
+                ジャンプ
+              </span>
+              {kb.tapStrafe !== 'None' && (
+                <span>
+                  <strong className="text-[#00f5d4]">
+                    {formatKeyCode(kb.tapStrafe)}
+                  </strong>{' '}
+                  タップストレイフ
+                </span>
+              )}
+              <span>
+                <strong className="text-slate-200">
+                  {formatKeyCode(kb.reload)}
+                </strong>{' '}
+                リロード
+              </span>
+              <span>
+                <strong className="text-slate-200">ESC</strong> 一時停止
+              </span>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">
@@ -685,7 +721,15 @@ export const TrainingArena: React.FC<Props> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 transition"
                 >
                   <Sliders className="h-3.5 w-3.5" />
-                  感度・しゃがみ設定
+                  感度設定
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenKeybinds}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#00f5d4]/40 bg-[#00f5d4]/10 px-3 py-2 text-xs font-semibold text-[#00f5d4] hover:bg-[#00f5d4]/20 transition"
+                >
+                  <Keyboard className="h-3.5 w-3.5" />
+                  キーコンフィグ
                 </button>
                 <button
                   type="button"

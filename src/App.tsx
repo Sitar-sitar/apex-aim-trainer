@@ -19,7 +19,7 @@ import {
 import { AnalyticsModal } from './components/AnalyticsModal';
 import { RecoilPatternPreview } from './components/RecoilPatternPreview';
 import { ResultsScreen } from './components/ResultsScreen';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { TrainingArena } from './components/TrainingArena';
 import { WeaponEditorModal } from './components/WeaponEditorModal';
 import {
@@ -75,8 +75,15 @@ export default function App() {
   const [arenaKey, setArenaKey] = useState(1);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] =
+    useState<SettingsTab>('general');
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [weaponEditorOpen, setWeaponEditorOpen] = useState(false);
+
+  const openSettingsAt = (tab: SettingsTab) => {
+    setSettingsInitialTab(tab);
+    setSettingsOpen(true);
+  };
 
   const [user, setUser] = useState<User | null>(null);
   const [sessions, setSessions] = useState<StoredTrainingSession[]>([]);
@@ -335,7 +342,8 @@ export default function App() {
           settings={settings}
           onChangeArmor={setArmorTier}
           onChangeWeapon={setSelectedWeapon}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openSettingsAt('general')}
+          onOpenKeybinds={() => openSettingsAt('keybinds')}
           onOpenWeaponEditor={() => setWeaponEditorOpen(true)}
           onSessionComplete={(res) => {
             setLastResult(res);
@@ -380,17 +388,26 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 sm:gap-3">
+              <div className="flex items-center gap-2 sm:gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/90 bg-slate-900/90 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500 hover:bg-slate-800 transition"
+                  onClick={() => openSettingsAt('general')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/90 bg-slate-900/90 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-slate-500 hover:bg-slate-800 transition cursor-pointer"
                 >
                   <Sliders className="h-3.5 w-3.5 text-rose-400" />
-                  <span className="hidden sm:inline">感度・クロスヘア</span>
+                  <span className="hidden md:inline">感度</span>
                   <span className="font-mono-num text-[11px] text-[#00f5d4]">
                     {settings.apexSens} ({cm360.toFixed(0)}cm)
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openSettingsAt('keybinds')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/90 bg-slate-900/90 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-[#00f5d4]/60 hover:bg-slate-800 transition cursor-pointer"
+                >
+                  <Keyboard className="h-3.5 w-3.5 text-[#00f5d4]" />
+                  <span className="hidden sm:inline">キーコンフィグ</span>
                 </button>
 
                 <button
@@ -774,6 +791,7 @@ export default function App() {
 
       <SettingsModal
         isOpen={settingsOpen}
+        initialTab={settingsInitialTab}
         settings={settings}
         isSignedIn={Boolean(user)}
         userEmail={user?.email ?? null}

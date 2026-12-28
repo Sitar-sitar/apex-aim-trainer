@@ -12,8 +12,9 @@ rules_version = '2';
 //            durationSec (number 1..3600), smoothingActivePct (number 0..100), createdAt (timestamp == request.time)
 // 2. Collection user_settings/{userId} (doc ID == Firebase Auth UID)
 //    Fields: ownerId (string == userId, immutable), apexSens (0.1..20), adsMultiplier (0.2..3.0),
-//            mouseDpi (100..25600), fov (70..110), adsMode (hold|toggle), crouchMode (hold|toggle),
-//            crouchKey (KeyC|ControlLeft|ShiftLeft), recoilEnabled (bool), recoilSmoothingEnabled (bool),
+//            mouseDpi (100..25600), fov (70..110), adsMode (hold|toggle),
+//            keybinds (map of 12 exact string key codes matching ^[A-Za-z0-9]{1,24}$),
+//            recoilEnabled (bool), recoilSmoothingEnabled (bool),
 //            soundVolume (0..1), showDamageNumbers (bool), damageNumberMode (stacking|floating),
 //            showRecoilGraph (bool), crosshairColor (#RRGGBB), crosshairSize (2..24),
 //            crosshairThickness (1..6), crosshairGap (0..20), crosshairDot (bool),
@@ -72,6 +73,42 @@ service cloud.firestore {
       return val is string && val.size() >= 2 && val.size() <= 40 && val.matches('^[a-z0-9_-]{2,40}$');
     }
 
+    function isBindCode(val, allowNone) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 24
+        && val.matches('^[A-Za-z0-9]{1,24}$')
+        && !(val in ['Escape', 'Mouse0', 'Mouse2'])
+        && (allowNone || val != 'None');
+    }
+
+    function isValidKeybinds(kb) {
+      return kb is map
+        && kb.keys().hasAll([
+          'moveForward', 'tapStrafe', 'moveBackward', 'moveLeft', 'moveRight',
+          'jump', 'jumpAlt', 'crouchHold', 'crouchToggle',
+          'reload', 'weaponNext', 'weaponPrev', 'clearWall'
+        ])
+        && kb.keys().hasOnly([
+          'moveForward', 'tapStrafe', 'moveBackward', 'moveLeft', 'moveRight',
+          'jump', 'jumpAlt', 'crouchHold', 'crouchToggle',
+          'reload', 'weaponNext', 'weaponPrev', 'clearWall'
+        ])
+        && isBindCode(kb.moveForward, false)
+        && isBindCode(kb.tapStrafe, true)
+        && isBindCode(kb.moveBackward, false)
+        && isBindCode(kb.moveLeft, false)
+        && isBindCode(kb.moveRight, false)
+        && isBindCode(kb.jump, false)
+        && isBindCode(kb.jumpAlt, true)
+        && isBindCode(kb.crouchHold, false)
+        && isBindCode(kb.crouchToggle, true)
+        && isBindCode(kb.reload, false)
+        && isBindCode(kb.weaponNext, true)
+        && isBindCode(kb.weaponPrev, true)
+        && isBindCode(kb.clearWall, true);
+    }
+
     function isValidRecoilPattern(val) {
       return val is string
         && val.size() >= 3
@@ -126,14 +163,14 @@ service cloud.firestore {
     function isValidUserSettings(data) {
       return data.keys().hasAll([
           'ownerId', 'apexSens', 'adsMultiplier', 'mouseDpi', 'fov',
-          'adsMode', 'crouchMode', 'crouchKey', 'recoilEnabled', 'recoilSmoothingEnabled',
+          'adsMode', 'keybinds', 'recoilEnabled', 'recoilSmoothingEnabled',
           'soundVolume', 'showDamageNumbers', 'damageNumberMode', 'showRecoilGraph',
           'crosshairColor', 'crosshairSize', 'crosshairThickness', 'crosshairGap',
           'crosshairDot', 'crosshairDynamic', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'apexSens', 'adsMultiplier', 'mouseDpi', 'fov',
-          'adsMode', 'crouchMode', 'crouchKey', 'recoilEnabled', 'recoilSmoothingEnabled',
+          'adsMode', 'keybinds', 'recoilEnabled', 'recoilSmoothingEnabled',
           'soundVolume', 'showDamageNumbers', 'damageNumberMode', 'showRecoilGraph',
           'crosshairColor', 'crosshairSize', 'crosshairThickness', 'crosshairGap',
           'crosshairDot', 'crosshairDynamic', 'updatedAt'
@@ -144,8 +181,7 @@ service cloud.firestore {
         && isInRange(data.mouseDpi, 100, 25600)
         && isInRange(data.fov, 70, 110)
         && data.adsMode in ['hold', 'toggle']
-        && data.crouchMode in ['hold', 'toggle']
-        && data.crouchKey in ['KeyC', 'ControlLeft', 'ShiftLeft']
+        && isValidKeybinds(data.keybinds)
         && data.recoilEnabled is bool
         && data.recoilSmoothingEnabled is bool
         && isInRange(data.soundVolume, 0, 1)
