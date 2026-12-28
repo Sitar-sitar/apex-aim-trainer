@@ -20,7 +20,7 @@ export type ArmorTier = 'white' | 'blue' | 'purple' | 'red';
 
 export type AdsMode = 'hold' | 'toggle';
 export type DamageNumberMode = 'stacking' | 'floating';
-export type MovementState = 'stand' | 'crouch' | 'slide' | 'air';
+export type MovementState = 'stand' | 'crouch' | 'slide' | 'air' | 'lurch';
 
 export type KeybindAction =
   | 'moveForward'
@@ -154,6 +154,7 @@ export interface LiveHudState {
     d: boolean;
     crouch: boolean;
     jump: boolean;
+    tapStrafe: boolean;
   };
   nemesisCharge: number;
   weaponId: WeaponId;

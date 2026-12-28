@@ -62,6 +62,7 @@ const INITIAL_HUD: LiveHudState = {
     d: false,
     crouch: false,
     jump: false,
+    tapStrafe: false,
   },
   nemesisCharge: 0,
   weaponId: 'r99_smg',
@@ -201,13 +202,18 @@ export const TrainingArena: React.FC<Props> = ({
     hud.smoothingFactor >= 0.35;
 
   const stateBadgeColor =
-    hud.movementState === 'slide'
-      ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
-      : hud.movementState === 'crouch'
-        ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
-        : hud.movementState === 'air'
-          ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
-          : 'border-slate-700 bg-slate-900/80 text-slate-400';
+    hud.movementState === 'lurch'
+      ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4] shadow-[0_0_12px_rgba(0,245,212,0.35)]'
+      : hud.movementState === 'slide'
+        ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+        : hud.movementState === 'crouch'
+          ? 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+          : hud.movementState === 'air'
+            ? 'border-purple-400/70 bg-purple-500/20 text-purple-200'
+            : 'border-slate-700 bg-slate-900/80 text-slate-400';
+
+  const stateLabel =
+    hud.movementState === 'lurch' ? 'TAP STRAFE' : hud.movementState;
 
   return (
     <div
@@ -428,14 +434,27 @@ export const TrainingArena: React.FC<Props> = ({
       {/* Bottom-Center: Dynamic Keybind & Source Strafe Speed HUD */}
       <div className="pointer-events-none fixed bottom-5 left-1/2 z-20 -translate-x-1/2 hidden sm:flex items-center gap-3 rounded-lg border border-slate-700/70 bg-[#0b0f18]/80 px-3.5 py-2 backdrop-blur-sm">
         <div className="flex flex-col items-center gap-1 font-mono-num text-[10px] font-bold">
-          <div
-            className={`flex h-5 min-w-[22px] px-1 items-center justify-center rounded border ${
-              hud.activeKeys.w
-                ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4]'
-                : 'border-slate-700 bg-slate-900/90 text-slate-500'
-            }`}
-          >
-            {formatCompactKey(kb.moveForward)}
+          <div className="flex items-center gap-1">
+            <div
+              className={`flex h-5 min-w-[22px] px-1 items-center justify-center rounded border ${
+                hud.activeKeys.w
+                  ? 'border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4]'
+                  : 'border-slate-700 bg-slate-900/90 text-slate-500'
+              }`}
+            >
+              {formatCompactKey(kb.moveForward)}
+            </div>
+            {kb.tapStrafe !== 'None' && (
+              <div
+                className={`flex h-5 min-w-[24px] px-1 items-center justify-center rounded border ${
+                  hud.activeKeys.tapStrafe
+                    ? 'border-[#00f5d4] bg-[#00f5d4]/30 text-[#00f5d4]'
+                    : 'border-slate-700/80 bg-slate-900/80 text-slate-500'
+                }`}
+              >
+                {formatCompactKey(kb.tapStrafe)}
+              </div>
+            )}
           </div>
           <div className="flex gap-1">
             {(
@@ -461,11 +480,11 @@ export const TrainingArena: React.FC<Props> = ({
 
         <div className="h-9 w-px bg-slate-800" />
 
-        <div className="flex flex-col gap-1 min-w-[86px]">
+        <div className="flex flex-col gap-1 min-w-[94px]">
           <span
             className={`rounded border px-2 py-0.5 text-center font-display text-[10px] font-bold uppercase tracking-wider ${stateBadgeColor}`}
           >
-            {hud.movementState}
+            {stateLabel}
           </span>
           <span className="text-center font-mono-num text-[10px] text-slate-300">
             {hud.moveSpeedMps.toFixed(1)} m/s
@@ -711,6 +730,26 @@ export const TrainingArena: React.FC<Props> = ({
               <span>
                 <strong className="text-slate-200">ESC</strong> 一時停止
               </span>
+            </div>
+
+            <div className="mt-2 rounded-lg border border-[#00f5d4]/20 bg-[#00f5d4]/5 px-3 py-1.5 text-center text-[11px] text-slate-300">
+              <strong className="text-[#00f5d4]">タップストレイフ手順:</strong>{' '}
+              移動／スライディング →{' '}
+              <strong className="text-white">{formatKeyCode(kb.jump)}</strong>{' '}
+              でジャンプ →{' '}
+              <strong className="text-white">
+                {formatCompactKey(kb.moveForward)}
+              </strong>{' '}
+              を離し{' '}
+              <strong className="text-white">
+                {formatCompactKey(kb.moveLeft)}/{formatCompactKey(kb.moveRight)}
+              </strong>{' '}
+              ＋視点旋回しながら{' '}
+              <strong className="text-[#00f5d4]">
+                {kb.tapStrafe !== 'None'
+                  ? formatKeyCode(kb.tapStrafe)
+                  : `${formatCompactKey(kb.moveForward)} 連打`}
+              </strong>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4">

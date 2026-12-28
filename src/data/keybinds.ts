@@ -2,17 +2,17 @@ import type { KeybindAction, Keybinds } from '../types/game';
 
 export const DEFAULT_KEYBINDS: Keybinds = {
   moveForward: 'KeyW',
-  tapStrafe: 'None',
+  tapStrafe: 'WheelUp',
   moveBackward: 'KeyS',
   moveLeft: 'KeyA',
   moveRight: 'KeyD',
   jump: 'Space',
-  jumpAlt: 'None',
+  jumpAlt: 'WheelDown',
   crouchHold: 'ShiftLeft',
   crouchToggle: 'KeyC',
   reload: 'KeyR',
-  weaponNext: 'WheelDown',
-  weaponPrev: 'WheelUp',
+  weaponNext: 'KeyQ',
+  weaponPrev: 'None',
   clearWall: 'KeyG',
 };
 
@@ -25,15 +25,17 @@ export interface KeybindPreset {
 
 export const KEYBIND_PRESETS: KeybindPreset[] = [
   {
-    id: 'browser_safe',
-    label: 'ブラウザ推奨',
-    description: 'Shiftホールドしゃがみ＋Cトグル（Ctrl+Wタブ閉じ誤爆を回避）',
+    id: 'browser_safe_tapstrafe',
+    label: 'ブラウザ推奨 (Tap-Strafe)',
+    description:
+      'Wheel↑タップストレイフ＋Wheel↓バニホ、Shiftホールドしゃがみ＋Q武器切替（標準）',
     keybinds: { ...DEFAULT_KEYBINDS },
   },
   {
     id: 'apex_standard',
-    label: 'Apex 標準 (Ctrl)',
-    description: 'Left Ctrlホールドしゃがみ＋Cトグル（フルスクリーン推奨）',
+    label: 'Apex 標準 (Ctrl + Tap-Strafe)',
+    description:
+      'Left Ctrlホールドしゃがみ＋Wheel↑タップストレイフ＋Wheel↓ジャンプ（フルスクリーン推奨）',
     keybinds: {
       ...DEFAULT_KEYBINDS,
       crouchHold: 'ControlLeft',
@@ -41,18 +43,16 @@ export const KEYBIND_PRESETS: KeybindPreset[] = [
     },
   },
   {
-    id: 'apex_mnk_tapstrafe',
-    label: 'MnK タップストレイフ',
-    description: 'Wheel↑タップストレイフ＋Wheel↓バニホジャンプ、Qで武器切替',
+    id: 'wheel_weapon_switch',
+    label: 'ホイール武器切替',
+    description:
+      'Wheel↑/↓を武器切替に割当（ジャンプ中のW/A/S/Dタップでストレイフ可能）',
     keybinds: {
       ...DEFAULT_KEYBINDS,
-      tapStrafe: 'WheelUp',
-      jump: 'Space',
-      jumpAlt: 'WheelDown',
-      crouchHold: 'ShiftLeft',
-      crouchToggle: 'KeyC',
-      weaponNext: 'KeyQ',
-      weaponPrev: 'None',
+      tapStrafe: 'None',
+      jumpAlt: 'None',
+      weaponNext: 'WheelDown',
+      weaponPrev: 'WheelUp',
     },
   },
 ];

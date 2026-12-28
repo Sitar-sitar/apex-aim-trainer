@@ -33,10 +33,13 @@ const APEX_SLIDE_PEAK_SPEED = 9.8; // ~390 HU/s slide burst
 const APEX_GROUND_FRICTION = 4.6;
 const APEX_STOP_SPEED = 2.15;
 const APEX_GROUND_ACCEL = 9.5;
-const APEX_AIR_WISH_CAP = 0.85; // ~34 HU/s classic Source air-strafe cap
-const APEX_AIR_ACCEL = 115.0; // crisp Source air-strafe curve
-const APEX_LURCH_WINDOW = 0.42; // 0.4s post-jump tap-strafe lurch window
-const APEX_BHOP_BUFFER = 0.11; // landing jump buffer for b-hop
+const APEX_AIR_WISH_CAP = 1.2; // crisp Source air-strafe cap
+const APEX_AIR_ACCEL = 105.0; // smooth Source air-strafe curve
+const APEX_JUMP_VEL = 7.15; // ~0.76s Apex jump airtime
+const APEX_SLIDE_JUMP_VEL = 7.55; // ~0.80s slide-jump airtime
+const APEX_GRAVITY = 18.8;
+const APEX_LURCH_WINDOW = 0.5; // post-jump tap-strafe & lurch window
+const APEX_BHOP_BUFFER = 0.14; // landing jump buffer for b-hop
 
 type TargetBehavior =
   | 'close_strafe'
@@ -131,6 +134,12 @@ export class AimEngine {
   private slideCooldown = 0;
   private lurchElapsed = 99;
   private bhopBufferTimer = 0;
+  private tapStrafeFeedbackTimer = 0;
+  private lastYawDelta = 0;
+  private lastDirPress: {
+    kind: 'fwd' | 'back' | 'left' | 'right';
+    timeMs: number;
+  } | null = null;
   private currentEyeHeight = STAND_EYE_HEIGHT;
   private crouchBlend = 0;
   private movementState: MovementState = 'stand';
@@ -432,6 +441,9 @@ export class AimEngine {
     this.slideCooldown = 0;
     this.lurchElapsed = 99;
     this.bhopBufferTimer = 0;
+    this.tapStrafeFeedbackTimer = 0;
+    this.lastYawDelta = 0;
+    this.lastDirPress = null;
     this.currentEyeHeight = STAND_EYE_HEIGHT;
     this.crouchBlend = 0;
     this.cameraRoll = 0;
@@ -994,10 +1006,17 @@ export class AimEngine {
       this.isSliding = false;
       // Jumping clears toggle crouch (hold crouch stays active for b-hop!)
       this.isCrouchToggled = false;
-      this.playerVel.y = wasSlide ? 6.65 : 6.2;
+      this.playerVel.y = wasSlide ? APEX_SLIDE_JUMP_VEL : APEX_JUMP_VEL;
       this.isGrounded = false;
       this.lurchElapsed = 0;
       this.bhopBufferTimer = 0;
+
+      // If a directional strafe key was pressed right before jump (<= 65ms), carry its lurch onto takeoff
+      if (this.lastDirPress && performance.now() - this.lastDirPress.timeMs <= 65) {
+        const kind = this.lastDirPress.kind;
+        this.lastDirPress = null;
+        this.applyApexLurch(kind, false, 1);
+      }
     } else {
       // Buffer jump right before landing for crisp Apex Bunny-Hop
       this.bhopBufferTimer = APEX_BHOP_BUFFER;
@@ -1022,70 +1041,129 @@ export class AimEngine {
   }
 
   /**
-   * Authentic Apex Legends Lurch mechanic:
-   * Within 0.42s after jumping, each fresh directional input (or WheelUp tap-strafe)
-   * redirects horizontal velocity cleanly toward the desired direction with decay.
+   * Authentic Apex Legends Tap-Strafe & Lurch mechanic:
+   * Within 0.50s after jumping, each WheelUp tap-strafe tick or fresh directional tap
+   * rotates horizontal momentum via signed XZ angular lurch (never collapses at 180°),
+   * preserving 96-99% speed for crisp 90-180° tap-strafes and Ras-strafes.
    */
-  private applyApexLurch(dirKind: 'fwd' | 'back' | 'left' | 'right', isWheelTap = false) {
-    if (this.isGrounded || this.lurchElapsed > APEX_LURCH_WINDOW) return;
+  private applyApexLurch(
+    dirKind: 'fwd' | 'back' | 'left' | 'right',
+    isWheelTap = false,
+    wheelTicks = 1
+  ): boolean {
+    if (this.isGrounded || this.lurchElapsed > APEX_LURCH_WINDOW) return false;
 
+    const kb = this.settings.keybinds;
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const lurchDir = new THREE.Vector3();
 
     if (dirKind === 'fwd') {
       lurchDir.add(fwd);
-      // Include held A/D during tap-strafe wheel ticks for silky 90-180° turns
-      const kb = this.settings.keybinds;
-      if (this.activeInputs.has(kb.moveLeft)) lurchDir.addScaledVector(rgt, -0.55);
-      if (this.activeInputs.has(kb.moveRight)) lurchDir.addScaledVector(rgt, 0.55);
+      // Include held A/D during tap-strafe wheel ticks for silky 90-180° curved whips
+      if (this.activeInputs.has(kb.moveLeft)) lurchDir.addScaledVector(rgt, -0.65);
+      if (this.activeInputs.has(kb.moveRight)) lurchDir.addScaledVector(rgt, 0.65);
     } else if (dirKind === 'back') {
       lurchDir.sub(fwd);
+      if (this.activeInputs.has(kb.moveLeft)) lurchDir.addScaledVector(rgt, -0.5);
+      if (this.activeInputs.has(kb.moveRight)) lurchDir.addScaledVector(rgt, 0.5);
     } else if (dirKind === 'left') {
       lurchDir.sub(rgt);
+      if (this.activeInputs.has(kb.moveForward)) lurchDir.addScaledVector(fwd, 0.45);
+      if (this.activeInputs.has(kb.moveBackward)) lurchDir.addScaledVector(fwd, -0.45);
     } else if (dirKind === 'right') {
       lurchDir.add(rgt);
+      if (this.activeInputs.has(kb.moveForward)) lurchDir.addScaledVector(fwd, 0.45);
+      if (this.activeInputs.has(kb.moveBackward)) lurchDir.addScaledVector(fwd, -0.45);
     }
-    if (lurchDir.lengthSq() === 0) return;
+    if (lurchDir.lengthSq() === 0) return false;
     lurchDir.normalize();
 
-    const decay = Math.max(0.12, 1 - this.lurchElapsed / APEX_LURCH_WINDOW);
-    const strength = (isWheelTap ? 0.26 : 0.34) * decay;
-    const currentSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    const iterations = Math.max(1, Math.min(4, wheelTicks));
+    let applied = false;
 
-    if (currentSpeed < 0.2) {
-      this.playerVel.x = lurchDir.x * 3.8;
-      this.playerVel.z = lurchDir.z * 3.8;
-      return;
+    for (let i = 0; i < iterations; i++) {
+      const currentSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+
+      if (currentSpeed < 1.2) {
+        const launchSpeed = Math.max(4.6, currentSpeed + 3.2);
+        this.playerVel.x = lurchDir.x * launchSpeed;
+        this.playerVel.z = lurchDir.z * launchSpeed;
+        applied = true;
+        continue;
+      }
+
+      const curAngle = Math.atan2(this.playerVel.x, this.playerVel.z);
+      const targetAngle = Math.atan2(lurchDir.x, lurchDir.z);
+      let angleDiff = targetAngle - curAngle;
+      while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+      while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+
+      // Resolve ~180° opposite input smoothly using held A/D or mouse turn direction
+      // (+1 = turning left, -1 = turning right in XZ atan2 convention)
+      if (Math.abs(Math.abs(angleDiff) - Math.PI) < 0.14) {
+        const turnSign = this.activeInputs.has(kb.moveLeft)
+          ? 1
+          : this.activeInputs.has(kb.moveRight)
+            ? -1
+            : Math.abs(this.lastYawDelta) > 0.0005
+              ? Math.sign(this.lastYawDelta)
+              : 1;
+        angleDiff = turnSign * Math.PI;
+      }
+
+      const decay = Math.max(
+        0.32,
+        1 - (this.lurchElapsed / APEX_LURCH_WINDOW) * 0.68
+      );
+      const maxStep = (isWheelTap ? 0.44 : 1.05) * decay;
+      const step = Math.sign(angleDiff) * Math.min(Math.abs(angleDiff), maxStep);
+      const newAngle = curAngle + step;
+
+      // Real Apex tap-strafes preserve ~99% speed per wheel tick (~96.5% on keyboard lurch)
+      const preservedSpeed = Math.max(
+        APEX_COMBAT_STRAFE_SPEED,
+        currentSpeed * (isWheelTap ? 0.992 : 0.965)
+      );
+      this.playerVel.x = Math.sin(newAngle) * preservedSpeed;
+      this.playerVel.z = Math.cos(newAngle) * preservedSpeed;
+
+      if (Math.abs(step) > 0.035 || isWheelTap) {
+        applied = true;
+      }
     }
 
-    const curDir = new THREE.Vector3(this.playerVel.x / currentSpeed, 0, this.playerVel.z / currentSpeed);
-    const newDir = curDir
-      .multiplyScalar(1 - strength)
-      .addScaledVector(lurchDir, strength)
-      .normalize();
-
-    // Real Apex tap-strafes preserve ~97-99% of slide-jump speed
-    const preservedSpeed = Math.max(APEX_COMBAT_STRAFE_SPEED, currentSpeed * (isWheelTap ? 0.988 : 0.965));
-    this.playerVel.x = newDir.x * preservedSpeed;
-    this.playerVel.z = newDir.z * preservedSpeed;
+    if (applied) {
+      this.tapStrafeFeedbackTimer = 0.34;
+    }
+    return applied;
   }
 
-  private handleInputPress(code: string, isRepeat: boolean, isWheel = false) {
+  private handleInputPress(
+    code: string,
+    isRepeat: boolean,
+    isWheel = false,
+    wheelTicks = 1
+  ) {
     const kb = this.settings.keybinds;
+    let didTapStrafe = false;
 
     // Air lurch / Tap-strafe on fresh directional press or scroll tick
     if (!isRepeat) {
       if (code === kb.tapStrafe) {
-        this.applyApexLurch('fwd', isWheel);
+        didTapStrafe = this.applyApexLurch('fwd', isWheel, wheelTicks);
       } else if (code === kb.moveForward) {
-        this.applyApexLurch('fwd', false);
+        this.lastDirPress = { kind: 'fwd', timeMs: performance.now() };
+        this.applyApexLurch('fwd', false, 1);
       } else if (code === kb.moveBackward) {
-        this.applyApexLurch('back', false);
+        this.lastDirPress = { kind: 'back', timeMs: performance.now() };
+        this.applyApexLurch('back', false, 1);
       } else if (code === kb.moveLeft) {
-        this.applyApexLurch('left', false);
+        this.lastDirPress = { kind: 'left', timeMs: performance.now() };
+        this.applyApexLurch('left', false, 1);
       } else if (code === kb.moveRight) {
-        this.applyApexLurch('right', false);
+        this.lastDirPress = { kind: 'right', timeMs: performance.now() };
+        this.applyApexLurch('right', false, 1);
       }
     }
 
@@ -1112,10 +1190,11 @@ export class AimEngine {
     if (code === kb.reload && !isRepeat) {
       this.startReload();
     }
-    if (code === kb.weaponNext && !isRepeat) {
+    // Suppress accidental weapon cycling during active tap-strafe scroll ticks
+    if (code === kb.weaponNext && !isRepeat && !didTapStrafe) {
       this.cycleWeapon(1);
     }
-    if (code === kb.weaponPrev && !isRepeat) {
+    if (code === kb.weaponPrev && !isRepeat && !didTapStrafe) {
       this.cycleWeapon(-1);
     }
     if (code === kb.clearWall && !isRepeat && this.modeId === 'firing_range') {
@@ -1151,6 +1230,9 @@ export class AimEngine {
       this.isCrouchHoldActive = false;
       this.isCrouchToggled = false;
       this.isSliding = false;
+      this.tapStrafeFeedbackTimer = 0;
+      this.lastYawDelta = 0;
+      this.lastDirPress = null;
       this.activeInputs.clear();
     } else if (!this.sessionActive && !this.sessionEnded) {
       this.sessionActive = true;
@@ -1171,7 +1253,11 @@ export class AimEngine {
     const degPerCount = this.settings.apexSens * APEX_M_YAW * adsScale;
     const radPerCount = degPerCount * DEG2RAD;
 
-    this.yaw -= mx * radPerCount;
+    const deltaYaw = -mx * radPerCount;
+    this.yaw += deltaYaw;
+    if (Math.abs(deltaYaw) > 0.0001) {
+      this.lastYawDelta = deltaYaw;
+    }
     this.pitch -= my * radPerCount;
     const maxPitch = Math.PI / 2 - 0.04;
     this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
@@ -1224,8 +1310,14 @@ export class AimEngine {
 
   private onWheel = (e: WheelEvent) => {
     if (!this.isPointerLocked || this.sessionEnded) return;
+    e.preventDefault();
+    if (Math.abs(e.deltaY) < 0.5) return;
     const code = e.deltaY < 0 ? 'WheelUp' : 'WheelDown';
-    this.handleInputPress(code, false, true);
+    const wheelTicks = Math.max(
+      1,
+      Math.min(4, Math.round(Math.abs(e.deltaY) / 75))
+    );
+    this.handleInputPress(code, false, true, wheelTicks);
   };
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -1274,7 +1366,7 @@ export class AimEngine {
     document.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
-    window.addEventListener('wheel', this.onWheel, { passive: true });
+    window.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
@@ -1788,6 +1880,9 @@ export class AimEngine {
     if (this.bhopBufferTimer > 0) {
       this.bhopBufferTimer = Math.max(0, this.bhopBufferTimer - dt);
     }
+    if (this.tapStrafeFeedbackTimer > 0) {
+      this.tapStrafeFeedbackTimer = Math.max(0, this.tapStrafeFeedbackTimer - dt);
+    }
     if (!this.isGrounded) {
       this.lurchElapsed += dt;
     }
@@ -1855,8 +1950,7 @@ export class AimEngine {
         }
       }
     } else {
-      // Source Engine Air-Strafe: low wish cap + high air accelerate
-      // Curves velocity cleanly when holding A/D perpendicular to velocity while turning mouse!
+      // Source Engine Air-Strafe + responsive mid-air steering for jump/tap-strafing
       if (wishDir.lengthSq() > 0) {
         const currentProj =
           this.playerVel.x * wishDir.x + this.playerVel.z * wishDir.z;
@@ -1869,6 +1963,27 @@ export class AimEngine {
           this.playerVel.x += wishDir.x * accelSpeed;
           this.playerVel.z += wishDir.z * accelSpeed;
         }
+
+        const curHoriz = Math.hypot(this.playerVel.x, this.playerVel.z);
+        if (curHoriz < APEX_COMBAT_STRAFE_SPEED) {
+          // Ensure jump-strafes from slow/standing or post-reversal never stall in mid-air
+          const lowAdd = Math.max(0, APEX_COMBAT_STRAFE_SPEED - currentProj);
+          const lowAccel = Math.min(lowAdd, 10.5 * dt);
+          this.playerVel.x += wishDir.x * lowAccel;
+          this.playerVel.z += wishDir.z * lowAccel;
+        } else {
+          // Smooth directional steering toward held A/D/W/S while preserving speed
+          const curAngle = Math.atan2(this.playerVel.x, this.playerVel.z);
+          const targetAngle = Math.atan2(wishDir.x, wishDir.z);
+          let diff = targetAngle - curAngle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          const steerStep =
+            Math.sign(diff) * Math.min(Math.abs(diff), 1.85 * dt);
+          const nextAngle = curAngle + steerStep;
+          this.playerVel.x = Math.sin(nextAngle) * curHoriz;
+          this.playerVel.z = Math.cos(nextAngle) * curHoriz;
+        }
       }
       const horiz = Math.hypot(this.playerVel.x, this.playerVel.z);
       if (horiz > 10.6) {
@@ -1880,7 +1995,7 @@ export class AimEngine {
 
     // Vertical jump / gravity physics decoupled from grounded eye height
     if (!this.isGrounded) {
-      this.playerVel.y -= 18.8 * dt;
+      this.playerVel.y -= APEX_GRAVITY * dt;
       this.jumpOffsetY += this.playerVel.y * dt;
       if (this.jumpOffsetY <= 0) {
         this.jumpOffsetY = 0;
@@ -1893,10 +2008,10 @@ export class AimEngine {
           this.bhopBufferTimer = 0;
           this.isGrounded = false;
           this.lurchElapsed = 0;
-          this.playerVel.y = 6.25;
+          this.playerVel.y = APEX_JUMP_VEL;
           if (landingSpeed > APEX_COMBAT_STRAFE_SPEED) {
-            this.playerVel.x *= 0.945;
-            this.playerVel.z *= 0.945;
+            this.playerVel.x *= 0.95;
+            this.playerVel.z *= 0.95;
           }
         } else if (
           crouching &&
@@ -1945,16 +2060,20 @@ export class AimEngine {
 
     this.playerPos.y = this.currentEyeHeight + this.jumpOffsetY;
 
-    // Subtle velocity-driven lateral roll for authentic strafe & slide feel
+    // Subtle velocity-driven lateral roll for authentic strafe, slide & tap-strafe feel
     const lateralSpeed = this.playerVel.x * rgt.x + this.playerVel.z * rgt.z;
     const normLat = Math.max(-1, Math.min(1, lateralSpeed / 5.5));
     const targetRoll = this.isSliding
       ? -0.036 * (rightInput === 0 ? Math.sign(normLat || 1) : rightInput)
-      : -0.015 * normLat;
+      : this.tapStrafeFeedbackTimer > 0 && !this.isGrounded
+        ? -0.028 * normLat
+        : -0.015 * normLat;
     this.cameraRoll += (targetRoll - this.cameraRoll) * Math.min(1, 14 * dt);
 
     this.movementState = !this.isGrounded
-      ? 'air'
+      ? this.tapStrafeFeedbackTimer > 0
+        ? 'lurch'
+        : 'air'
       : this.isSliding
         ? 'slide'
         : crouching
@@ -2362,6 +2481,7 @@ export class AimEngine {
         d: this.activeInputs.has(kb.moveRight),
         crouch: crouching || this.isSliding,
         jump: !this.isGrounded,
+        tapStrafe: this.tapStrafeFeedbackTimer > 0,
       },
       nemesisCharge: this.nemesisCharge,
       weaponId: weapon.id,
