@@ -53,6 +53,7 @@ import {
   subscribeUserWeapons,
 } from './lib/firebase';
 import type {
+  AimAssistConfig,
   ArmorTier,
   DummyFireMode,
   ModeId,
@@ -63,6 +64,23 @@ import type {
   WeaponId,
 } from './types/game';
 
+const AIM_ASSIST_STORAGE_KEY = 'apex_aim_lab_aim_assist_v1';
+
+function loadInitialAimAssist(): AimAssistConfig {
+  try {
+    const raw = window.localStorage.getItem(AIM_ASSIST_STORAGE_KEY);
+    if (!raw) return { enabled: false, strength: 0.3 };
+    const parsed = JSON.parse(raw) as Partial<AimAssistConfig>;
+    const strength =
+      typeof parsed.strength === 'number' && Number.isFinite(parsed.strength)
+        ? Math.max(0.1, Math.min(1.0, Math.round(parsed.strength * 20) / 20))
+        : 0.3;
+    return { enabled: Boolean(parsed.enabled), strength };
+  } catch {
+    return { enabled: false, strength: 0.3 };
+  }
+}
+
 type Screen = 'lobby' | 'training' | 'results';
 
 export default function App() {
@@ -71,7 +89,16 @@ export default function App() {
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('r99_smg');
   const [armorTier, setArmorTier] = useState<ArmorTier>('purple');
   const [dummyFireMode, setDummyFireMode] = useState<DummyFireMode>('normal');
+  const [aimAssist, setAimAssist] = useState<AimAssistConfig>(loadInitialAimAssist);
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AIM_ASSIST_STORAGE_KEY, JSON.stringify(aimAssist));
+    } catch {
+      // Ignore storage quota/access errors
+    }
+  }, [aimAssist]);
   const [weapons, setWeapons] = useState<WeaponDefinition[]>(DEFAULT_WEAPON_LIST);
   const [lastResult, setLastResult] = useState<SessionResult | null>(null);
   const [arenaKey, setArenaKey] = useState(1);
@@ -342,9 +369,11 @@ export default function App() {
           initialWeaponId={currentWeapon.id}
           armorTier={armorTier}
           dummyFireMode={dummyFireMode}
+          aimAssist={aimAssist}
           settings={settings}
           onChangeArmor={setArmorTier}
           onChangeDummyFireMode={setDummyFireMode}
+          onChangeAimAssist={setAimAssist}
           onChangeWeapon={setSelectedWeapon}
           onOpenSettings={() => openSettingsAt('general')}
           onOpenKeybinds={() => openSettingsAt('keybinds')}
@@ -786,6 +815,88 @@ export default function App() {
                       ))}
                     </div>
                   </div>
+
+                  {/* Aim Assist Controls */}
+                  <div className="rounded-xl border border-slate-800 bg-[#0b0f18] p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-wider text-slate-300">
+                        <Target className="h-3.5 w-3.5 text-[#00f5d4]" />
+                        エイムアシスト (AIM ASSIST)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAimAssist((prev) => ({
+                            ...prev,
+                            enabled: !prev.enabled,
+                          }))
+                        }
+                        className={`rounded-md border px-2.5 py-0.5 text-[11px] font-bold tracking-wider transition cursor-pointer ${
+                          aimAssist.enabled
+                            ? 'border-[#00f5d4] bg-[#00f5d4]/20 text-[#00f5d4]'
+                            : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                        }`}
+                      >
+                        {aimAssist.enabled ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { v: 0.3, label: '0.3 PC' },
+                          { v: 0.4, label: '0.4 旧PC' },
+                          { v: 0.6, label: '0.6 CS' },
+                          { v: 0.8, label: '0.8 強' },
+                        ] as const
+                      ).map((preset) => {
+                        const isMatch =
+                          Math.abs(aimAssist.strength - preset.v) < 0.01;
+                        return (
+                          <button
+                            key={preset.v}
+                            type="button"
+                            onClick={() =>
+                              setAimAssist({
+                                enabled: true,
+                                strength: preset.v,
+                              })
+                            }
+                            className={`rounded border px-1.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
+                              aimAssist.enabled && isMatch
+                                ? 'border-[#00f5d4]/80 bg-[#00f5d4]/15 text-[#00f5d4]'
+                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-[10px] text-slate-400 shrink-0">
+                        強度
+                      </span>
+                      <input
+                        type="range"
+                        min="0.1"
+                        max="1.0"
+                        step="0.05"
+                        value={aimAssist.strength}
+                        onChange={(e) =>
+                          setAimAssist((prev) => ({
+                            ...prev,
+                            strength: Number(e.target.value),
+                          }))
+                        }
+                        className="flex-1 accent-[#00f5d4]"
+                      />
+                      <span className="w-9 text-right font-mono-num text-[11px] font-bold text-[#00f5d4]">
+                        {aimAssist.strength.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Launch Button */}
@@ -869,9 +980,11 @@ export default function App() {
         isOpen={settingsOpen}
         initialTab={settingsInitialTab}
         settings={settings}
+        aimAssist={aimAssist}
         isSignedIn={Boolean(user)}
         userEmail={user?.email ?? null}
         onChange={setSettings}
+        onChangeAimAssist={setAimAssist}
         onSaveToCloud={handleSaveSettingsToCloud}
         onClose={() => setSettingsOpen(false)}
       />

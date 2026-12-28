@@ -17,6 +17,7 @@ import { ARMOR_LIST, ARMOR_TIERS, MODES } from '../data/modes';
 import { getWeaponOrFallback } from '../data/weapons';
 import { AimEngine } from '../engine/aimEngine';
 import type {
+  AimAssistConfig,
   ArmorTier,
   DummyFireMode,
   LiveHudState,
@@ -35,9 +36,11 @@ interface Props {
   initialWeaponId: WeaponId;
   armorTier: ArmorTier;
   dummyFireMode: DummyFireMode;
+  aimAssist: AimAssistConfig;
   settings: UserSettings;
   onChangeArmor: (tier: ArmorTier) => void;
   onChangeDummyFireMode: (mode: DummyFireMode) => void;
+  onChangeAimAssist: (next: AimAssistConfig) => void;
   onChangeWeapon: (weaponId: WeaponId) => void;
   onOpenSettings: () => void;
   onOpenKeybinds: () => void;
@@ -114,6 +117,11 @@ const INITIAL_HUD: LiveHudState = {
     damageFlashKind: 'shield',
     damageIndicator: null,
   },
+  aimAssist: {
+    enabled: false,
+    strength: 0.3,
+    locked: false,
+  },
 };
 
 export const TrainingArena: React.FC<Props> = ({
@@ -122,9 +130,11 @@ export const TrainingArena: React.FC<Props> = ({
   initialWeaponId,
   armorTier,
   dummyFireMode,
+  aimAssist,
   settings,
   onChangeArmor,
   onChangeDummyFireMode,
+  onChangeAimAssist,
   onChangeWeapon,
   onOpenSettings,
   onOpenKeybinds,
@@ -148,6 +158,11 @@ export const TrainingArena: React.FC<Props> = ({
       enabled: dummyFireMode !== 'off',
       fireMode: dummyFireMode,
     },
+    aimAssist: {
+      enabled: aimAssist.enabled,
+      strength: aimAssist.strength,
+      locked: false,
+    },
   });
   const [isLocked, setIsLocked] = useState(false);
 
@@ -167,6 +182,7 @@ export const TrainingArena: React.FC<Props> = ({
       initialWeaponId,
       armorTier,
       dummyFireMode,
+      aimAssist,
       settings,
       {
         onHudUpdate: (state) => setHud(state),
@@ -199,6 +215,10 @@ export const TrainingArena: React.FC<Props> = ({
   useEffect(() => {
     engineRef.current?.setDummyFireMode(dummyFireMode);
   }, [dummyFireMode]);
+
+  useEffect(() => {
+    engineRef.current?.setAimAssist(aimAssist);
+  }, [aimAssist]);
 
   const handleLockClick = () => {
     engineRef.current?.requestLock();
@@ -452,6 +472,21 @@ export const TrainingArena: React.FC<Props> = ({
                   }`}
                 >
                   反撃: {hud.playerCombat.fireMode === 'hard' ? 'HARD' : 'NORMAL'}
+                </span>
+              </>
+            )}
+            {hud.aimAssist.enabled && (
+              <>
+                <span className="text-slate-600">|</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono-num text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                    hud.aimAssist.locked
+                      ? 'border border-[#00f5d4] bg-[#00f5d4]/25 text-[#00f5d4] shadow-[0_0_8px_rgba(0,245,212,0.45)]'
+                      : 'border border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+                  }`}
+                >
+                  AA {hud.aimAssist.strength.toFixed(2)}
+                  {hud.aimAssist.locked ? ' LOCK' : ''}
                 </span>
               </>
             )}
@@ -1071,6 +1106,67 @@ export const TrainingArena: React.FC<Props> = ({
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Aim Assist Quick Toggle Row */}
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-[#0b0f18] px-3 py-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 shrink-0">
+                エイムアシスト
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeAimAssist({
+                    ...aimAssist,
+                    enabled: !aimAssist.enabled,
+                  })
+                }
+                className={`rounded border px-2 py-0.5 text-[10px] font-bold tracking-wider transition cursor-pointer ${
+                  aimAssist.enabled
+                    ? 'border-[#00f5d4] bg-[#00f5d4]/20 text-[#00f5d4]'
+                    : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                }`}
+              >
+                {aimAssist.enabled ? 'ON' : 'OFF'}
+              </button>
+              <div className="flex items-center gap-1">
+                {([0.3, 0.4, 0.6] as const).map((val) => {
+                  const isMatch = Math.abs(aimAssist.strength - val) < 0.01;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() =>
+                        onChangeAimAssist({ enabled: true, strength: val })
+                      }
+                      className={`rounded border px-1.5 py-0.5 font-mono-num text-[10px] font-semibold transition cursor-pointer ${
+                        aimAssist.enabled && isMatch
+                          ? 'border-[#00f5d4]/80 bg-[#00f5d4]/15 text-[#00f5d4]'
+                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                      }`}
+                    >
+                      {val.toFixed(1)}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="range"
+                min="0.1"
+                max="1.0"
+                step="0.05"
+                value={aimAssist.strength}
+                onChange={(e) =>
+                  onChangeAimAssist({
+                    ...aimAssist,
+                    strength: Number(e.target.value),
+                  })
+                }
+                className="flex-1 min-w-[90px] accent-[#00f5d4]"
+              />
+              <span className="w-9 text-right font-mono-num text-[10px] font-bold text-[#00f5d4]">
+                {aimAssist.strength.toFixed(2)}
+              </span>
             </div>
 
             {/* Dynamic Keybinds Cheat Sheet */}

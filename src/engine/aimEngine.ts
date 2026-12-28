@@ -8,6 +8,7 @@ import {
   getWeaponOrFallback,
 } from '../data/weapons';
 import type {
+  AimAssistConfig,
   ArmorTier,
   DamagePopup,
   DummyFireMode,
@@ -361,6 +362,14 @@ export class AimEngine {
   private damageIndicatorTimer = 0;
   private damageIndicatorIsShield = true;
 
+  // Aim Assist state (rotational tracking + aim slowdown, OFF = raw MnK)
+  private aimAssist: AimAssistConfig;
+  private aimAssistTargetId: number | null = null;
+  private aimAssistPrevYaw = 0;
+  private aimAssistPrevPitch = 0;
+  private aimAssistActiveFactor = 0;
+  private lastMouseMoveMs = 0;
+
   // Loop & timing
   private rafId: number | null = null;
   private lastFrameTime = performance.now();
@@ -377,6 +386,7 @@ export class AimEngine {
     weaponId: WeaponId,
     armorTier: ArmorTier,
     dummyFireMode: DummyFireMode,
+    aimAssist: AimAssistConfig,
     settings: UserSettings,
     callbacks: AimEngineCallbacks
   ) {
@@ -387,6 +397,10 @@ export class AimEngine {
     this.weaponId = initialWeapon.id;
     this.armorTier = armorTier;
     this.dummyFireMode = dummyFireMode;
+    this.aimAssist = {
+      enabled: Boolean(aimAssist.enabled),
+      strength: Math.max(0.1, Math.min(1.0, aimAssist.strength || 0.3)),
+    };
     this.settings = { ...settings, keybinds: { ...settings.keybinds } };
     this.callbacks = callbacks;
     this.sound.setVolume(settings.soundVolume);
@@ -540,6 +554,28 @@ export class AimEngine {
     const label =
       mode === 'off' ? 'OFF' : mode === 'normal' ? 'NORMAL' : 'HARD';
     this.showBanner(`ダミー反撃: ${label}`, mode === 'off' ? 'info' : 'crack');
+    this.emitHud();
+  }
+
+  public setAimAssist(next: AimAssistConfig) {
+    const enabled = Boolean(next.enabled);
+    const strength = Math.max(0.1, Math.min(1.0, Number(next.strength) || 0.3));
+    const roundedNext = Math.round(strength * 100);
+    const roundedCur = Math.round(this.aimAssist.strength * 100);
+    if (this.aimAssist.enabled === enabled && roundedCur === roundedNext) {
+      return;
+    }
+    this.aimAssist = { enabled, strength };
+    if (!enabled) {
+      this.aimAssistTargetId = null;
+      this.aimAssistActiveFactor = 0;
+    }
+    this.showBanner(
+      enabled
+        ? `エイムアシスト: ON (${strength.toFixed(2)})`
+        : 'エイムアシスト: OFF',
+      enabled ? 'crack' : 'info'
+    );
     this.emitHud();
   }
 
@@ -718,6 +754,9 @@ export class AimEngine {
     this.playerRespawnTimer = 0;
     this.damageFlashTimer = 0;
     this.damageIndicatorTimer = 0;
+    this.aimAssistTargetId = null;
+    this.aimAssistActiveFactor = 0;
+    this.lastMouseMoveMs = 0;
     this.clearEnemyProjectiles();
     this.damagePopups = [];
     this.stackingDamage.clear();
@@ -1508,6 +1547,10 @@ export class AimEngine {
     t.muzzleFlash = 0;
     t.muzzleMesh.visible = false;
     t.aimPos.copy(this.playerPos);
+    if (this.aimAssistTargetId === t.id) {
+      this.aimAssistTargetId = null;
+      this.aimAssistActiveFactor = 0;
+    }
     t.group.position.copy(t.pos);
     this.updateTargetBars(t);
   }
@@ -2312,6 +2355,9 @@ export class AimEngine {
       this.tapStrafeFeedbackTimer = 0;
       this.damageFlashTimer = 0;
       this.damageIndicatorTimer = 0;
+      this.aimAssistTargetId = null;
+      this.aimAssistActiveFactor = 0;
+      this.lastMouseMoveMs = 0;
       this.clearEnemyProjectiles();
       this.lastYawDelta = 0;
       this.lastDirPress = null;
@@ -2327,12 +2373,23 @@ export class AimEngine {
     if (!this.isPointerLocked || this.sessionEnded) return;
     const mx = Math.max(-450, Math.min(450, e.movementX));
     const my = Math.max(-450, Math.min(450, e.movementY));
+    const now = performance.now();
+    this.lastMouseMoveMs = now;
 
     const weapon = this.getActiveWeapon();
     const adsScale = this.isAds
       ? this.settings.adsMultiplier / Math.pow(weapon.adsZoom, 0.72)
       : 1;
-    const degPerCount = this.settings.apexSens * APEX_M_YAW * adsScale;
+    let aaMult = 1;
+    if (this.aimAssist.enabled && this.aimAssistActiveFactor > 0) {
+      const flickEase = Math.abs(mx) > 45 ? 0.5 : 1;
+      const slowdown = Math.min(
+        0.55,
+        this.aimAssist.strength * 0.58 * this.aimAssistActiveFactor * flickEase
+      );
+      aaMult = 1 - slowdown;
+    }
+    const degPerCount = this.settings.apexSens * APEX_M_YAW * adsScale * aaMult;
     const radPerCount = degPerCount * DEG2RAD;
 
     const deltaYaw = -mx * radPerCount;
@@ -2344,7 +2401,6 @@ export class AimEngine {
     const maxPitch = Math.PI / 2 - 0.04;
     this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
 
-    const now = performance.now();
     const absYawDeg = Math.abs(mx * degPerCount);
     if (absYawDeg > 0) {
       this.yawSamples.push({ t: now, deg: absYawDeg });
@@ -2908,6 +2964,7 @@ export class AimEngine {
       this.updatePlayerMovement(dt);
       this.updateWeaponState(dt);
       this.updateTargets(dt);
+      this.updateAimAssist(dt, now);
       this.updateEnemyCombat(dt);
       this.updateSessionTimer(dt);
     }
@@ -3956,6 +4013,146 @@ export class AimEngine {
     }
   }
 
+  private wrapAngleRad(a: number): number {
+    let r = a;
+    while (r > Math.PI) r -= Math.PI * 2;
+    while (r < -Math.PI) r += Math.PI * 2;
+    return r;
+  }
+
+  private updateAimAssist(dt: number, now: number) {
+    if (
+      !this.aimAssist.enabled ||
+      this.isMantling ||
+      this.isWallClimbing ||
+      this.playerRespawnTimer > 0
+    ) {
+      this.aimAssistTargetId = null;
+      this.aimAssistActiveFactor = 0;
+      return;
+    }
+
+    const kb = this.settings.keybinds;
+    const isMovingInput =
+      this.activeInputs.has(kb.moveForward) ||
+      this.activeInputs.has(kb.moveBackward) ||
+      this.activeInputs.has(kb.moveLeft) ||
+      this.activeInputs.has(kb.moveRight);
+    const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    const isActive =
+      isMovingInput ||
+      horizSpeed > 0.35 ||
+      now - this.lastMouseMoveMs <= 260 ||
+      this.isMouseDown ||
+      this.isAds;
+
+    let best: {
+      id: number;
+      angDeg: number;
+      bubbleDeg: number;
+      dist: number;
+      targetYaw: number;
+      targetPitch: number;
+      errYaw: number;
+      errPitch: number;
+    } | null = null;
+
+    for (const t of this.targets) {
+      const aimY = t.pos.y + 1.24 * (1 - t.crouchAmount * 0.24);
+      const aimPt = new THREE.Vector3(t.pos.x, aimY, t.pos.z);
+      const dx = aimPt.x - this.playerPos.x;
+      const dy = aimPt.y - this.playerPos.y;
+      const dz = aimPt.z - this.playerPos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 1.8 || dist > 40.0) continue;
+
+      const horizDist = Math.hypot(dx, dz);
+      const targetYaw = Math.atan2(-dx, -dz);
+      const targetPitch = Math.atan2(dy, Math.max(0.001, horizDist));
+      const errYaw = this.wrapAngleRad(targetYaw - this.yaw);
+      const errPitch = targetPitch - this.pitch;
+      const angDeg = Math.hypot(errYaw, errPitch) * (180 / Math.PI);
+
+      const bubbleBase = 4.8 + 4.0 * Math.max(0, Math.min(1, (14 - dist) / 11));
+      const stickyBonus = t.id === this.aimAssistTargetId ? 0.6 : 0;
+      const bubbleDeg = bubbleBase + stickyBonus;
+      if (angDeg > bubbleDeg) continue;
+
+      // Cover LOS check against solid boxes & walls
+      if (this.boxMeshes.length > 0) {
+        const dir = new THREE.Vector3(dx, dy, dz).normalize();
+        this.losRaycaster.set(this.playerPos, dir);
+        this.losRaycaster.far = Math.max(0.1, dist - 0.1);
+        if (this.losRaycaster.intersectObjects(this.boxMeshes, false).length > 0) {
+          continue;
+        }
+      }
+
+      if (!best || angDeg < best.angDeg) {
+        best = {
+          id: t.id,
+          angDeg,
+          bubbleDeg,
+          dist,
+          targetYaw,
+          targetPitch,
+          errYaw,
+          errPitch,
+        };
+      }
+    }
+
+    if (!best) {
+      this.aimAssistTargetId = null;
+      this.aimAssistActiveFactor = 0;
+      return;
+    }
+
+    const falloff = Math.max(0, Math.min(1, 1 - best.angDeg / best.bubbleDeg));
+    const distFactor =
+      best.dist <= 20 ? 1 : Math.max(0.4, 1 - ((best.dist - 20) / 20) * 0.6);
+    this.aimAssistActiveFactor = Math.max(0.15, falloff) * distFactor;
+
+    const prevId = this.aimAssistTargetId;
+    this.aimAssistTargetId = best.id;
+
+    if (isActive) {
+      const s = this.aimAssist.strength;
+      // 1. Rotational tracking (compensates frame-to-frame target angular motion)
+      if (prevId === best.id) {
+        const dTargetYaw = this.wrapAngleRad(
+          best.targetYaw - this.aimAssistPrevYaw
+        );
+        const dTargetPitch = best.targetPitch - this.aimAssistPrevPitch;
+        if (Math.abs(dTargetYaw) < 0.35 && Math.abs(dTargetPitch) < 0.35) {
+          const rotScale = s * (0.4 + 0.6 * falloff) * distFactor;
+          this.yaw += dTargetYaw * rotScale;
+          this.pitch += dTargetPitch * rotScale * 0.85;
+        }
+      }
+
+      // 2. Gentle torso center-pull with anti-fight scaling for crisp target switching
+      const recentMouse = now - this.lastMouseMoveMs <= 80;
+      const fightingPull =
+        recentMouse &&
+        Math.abs(this.lastYawDelta) > 0.004 &&
+        Math.sign(this.lastYawDelta) !== Math.sign(best.errYaw);
+      const antiFight = fightingPull ? 0.15 : 1;
+      const pullRate = s * (1.8 + 4.0 * falloff) * distFactor * antiFight;
+      const pullWeight = 1 - Math.exp(-pullRate * dt);
+      this.yaw += best.errYaw * pullWeight;
+      this.pitch += best.errPitch * pullWeight * 0.72;
+
+      const maxPitch = Math.PI / 2 - 0.04;
+      this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
+      this.camera.rotation.y = this.yaw;
+      this.camera.rotation.x = this.pitch;
+    }
+
+    this.aimAssistPrevYaw = best.targetYaw;
+    this.aimAssistPrevPitch = best.targetPitch;
+  }
+
   private spawnEnemyProjectile(
     target: TargetEntity,
     origin: THREE.Vector3,
@@ -4409,6 +4606,11 @@ export class AimEngine {
                 isShield: this.damageIndicatorIsShield,
               }
             : null,
+      },
+      aimAssist: {
+        enabled: this.aimAssist.enabled,
+        strength: this.aimAssist.strength,
+        locked: this.aimAssist.enabled && this.aimAssistActiveFactor > 0,
       },
     });
   }

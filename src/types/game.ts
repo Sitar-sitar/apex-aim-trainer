@@ -20,6 +20,11 @@ export interface RecoilStep {
 export type ArmorTier = 'white' | 'blue' | 'purple' | 'red';
 export type DummyFireMode = 'off' | 'normal' | 'hard';
 
+export interface AimAssistConfig {
+  enabled: boolean;
+  strength: number; // 0.1..1.0 (e.g. 0.3 PC, 0.4 legacy PC, 0.6 console)
+}
+
 export type AdsMode = 'hold' | 'toggle';
 export type DamageNumberMode = 'stacking' | 'floating';
 export type MovementState =
@@ -238,6 +243,11 @@ export interface LiveHudState {
   wallBounces: number;
   wallClimbStamina: number;
   playerCombat: PlayerCombatHudState;
+  aimAssist: {
+    enabled: boolean;
+    strength: number;
+    locked: boolean;
+  };
 }
 
 export interface SessionResult {
