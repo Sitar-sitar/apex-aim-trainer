@@ -221,6 +221,8 @@ export class AimEngine {
   private wallApproachVelZ = 0;
   private wasSlideJumpAir = false;
   private wallBouncedThisAir = false;
+  private lastGroundJumpMs = 0;
+  private isJumpFatiguedAir = false;
   private wallBounces = 0;
 
   // Weapon, burst & Nemesis ramp-up state
@@ -558,6 +560,8 @@ export class AimEngine {
     this.wallApproachVelZ = 0;
     this.wasSlideJumpAir = false;
     this.wallBouncedThisAir = false;
+    this.lastGroundJumpMs = 0;
+    this.isJumpFatiguedAir = false;
     this.wallBounces = 0;
     this.currentEyeHeight = STAND_EYE_HEIGHT;
     this.crouchBlend = 0;
@@ -1296,11 +1300,17 @@ export class AimEngine {
   // --- Unified Input Dispatch (Keyboard + Mouse Side Buttons + Scroll Wheel) ---
   private triggerJump() {
     if (this.isGrounded) {
+      const nowMs = performance.now();
       const wasSlide = this.isSliding;
       this.isSliding = false;
       // Jumping clears toggle crouch (hold crouch stays active for b-hop!)
       this.isCrouchToggled = false;
       this.wasSlideJumpAir = wasSlide;
+      this.isJumpFatiguedAir =
+        !wasSlide &&
+        this.lastGroundJumpMs > 0 &&
+        nowMs - this.lastGroundJumpMs <= 2000;
+      this.lastGroundJumpMs = nowMs;
       this.wallBouncedThisAir = false;
       this.playerVel.y = wasSlide ? APEX_SLIDE_JUMP_VEL : APEX_JUMP_VEL;
       this.isGrounded = false;
@@ -1309,12 +1319,13 @@ export class AimEngine {
       this.wallJumpBufferTimer = 0;
 
       // If a directional strafe key was pressed right before jump (<= 65ms), carry its lurch onto takeoff
-      if (this.lastDirPress && performance.now() - this.lastDirPress.timeMs <= 65) {
+      if (this.lastDirPress && nowMs - this.lastDirPress.timeMs <= 65) {
         const kind = this.lastDirPress.kind;
         this.lastDirPress = null;
         this.applyApexLurch(kind, false, 1);
       }
     } else if (
+      !this.wallBouncedThisAir &&
       (this.isWallClinging || this.wallCoyoteTimer > 0) &&
       this.wallBounceCooldown <= 0
     ) {
@@ -1322,7 +1333,9 @@ export class AimEngine {
     } else {
       // Buffer jump right before landing (B-hop) or wall contact (Wall Bounce)
       this.bhopBufferTimer = APEX_BHOP_BUFFER;
-      this.wallJumpBufferTimer = APEX_WALL_JUMP_BUFFER;
+      if (!this.wallBouncedThisAir) {
+        this.wallJumpBufferTimer = APEX_WALL_JUMP_BUFFER;
+      }
     }
   }
 
@@ -1558,6 +1571,7 @@ export class AimEngine {
   }
 
   private executeWallBounce() {
+    if (this.wallBouncedThisAir) return;
     const kb = this.settings.keybinds;
     const nx = this.wallNormalX;
     const nz = this.wallNormalZ;
@@ -1569,7 +1583,8 @@ export class AimEngine {
       this.wallApproachVelZ
     );
     const isFull =
-      !this.wallBouncedThisAir && (incomingSpeed >= 5.2 || this.wasSlideJumpAir);
+      this.wasSlideJumpAir ||
+      (incomingSpeed >= 5.2 && !this.isJumpFatiguedAir);
 
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const rgt = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -1717,6 +1732,8 @@ export class AimEngine {
     this.isGrounded = false;
     this.isSliding = false;
     this.isCrouchToggled = false;
+    this.wallBouncedThisAir = false;
+    this.isJumpFatiguedAir = false;
     this.lurchElapsed = 0; // allows immediate Superglide -> Tap-Strafe chaining!
     this.mantleCooldown = 0.28;
     this.superglideBoostTimer = 0.65;
@@ -1984,6 +2001,8 @@ export class AimEngine {
       this.wallBounceBoostTimer = 0;
       this.wasSlideJumpAir = false;
       this.wallBouncedThisAir = false;
+      this.lastGroundJumpMs = 0;
+      this.isJumpFatiguedAir = false;
       this.tapStrafeFeedbackTimer = 0;
       this.lastYawDelta = 0;
       this.lastDirPress = null;
@@ -2765,6 +2784,8 @@ export class AimEngine {
           this.jumpOffsetY = this.mantleEndPos.y;
           this.isMantling = false;
           this.isGrounded = true;
+          this.wallBouncedThisAir = false;
+          this.isJumpFatiguedAir = false;
           this.postMantleGlideTimer = APEX_POST_MANTLE_WINDOW;
           this.postMantleLateTimer = APEX_POST_MANTLE_LATE;
         }
@@ -2955,6 +2976,7 @@ export class AimEngine {
 
       if (!triggeredMantle) {
         const onBounceWall =
+          !this.wallBouncedThisAir &&
           touchedWall &&
           touchedWall.box.wallBounceable &&
           this.wallBounceCooldown <= 0 &&
@@ -3001,12 +3023,15 @@ export class AimEngine {
         this.wallBounceBoostTimer = 0;
         this.wasSlideJumpAir = false;
         this.wallBouncedThisAir = false;
+        this.isJumpFatiguedAir = false;
 
         const landingSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
         // Bunny-Hop execution: jump buffered on landing preserves horizontal speed!
         if (this.bhopBufferTimer > 0) {
           this.bhopBufferTimer = 0;
           this.isGrounded = false;
+          this.isJumpFatiguedAir = true;
+          this.lastGroundJumpMs = nowMs;
           this.lurchElapsed = 0;
           this.playerVel.y = APEX_JUMP_VEL;
           if (landingSpeed > APEX_COMBAT_STRAFE_SPEED) {

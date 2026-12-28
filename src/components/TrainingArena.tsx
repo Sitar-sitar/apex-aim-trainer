@@ -925,7 +925,7 @@ export const TrainingArena: React.FC<Props> = ({
                 {formatKeyCode(kb.jump)}
                 {kb.jumpAlt !== 'None' ? ` / ${formatKeyCode(kb.jumpAlt)}` : ''}
               </strong>{' '}
-              で跳ね返り（直後に{' '}
+              で跳ね返り（1滞空1回・着地でリセット／直後に{' '}
               <strong className="text-[#00f5d4]">
                 {kb.tapStrafe !== 'None'
                   ? formatKeyCode(kb.tapStrafe)
