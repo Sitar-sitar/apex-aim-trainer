@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Flame,
   Keyboard,
+  Lock,
   LogIn,
   LogOut,
   Play,
@@ -16,6 +17,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
+import { AimAssistAdminModal } from './components/AimAssistAdminModal';
 import { AnalyticsModal } from './components/AnalyticsModal';
 import { RecoilPatternPreview } from './components/RecoilPatternPreview';
 import { ResultsScreen } from './components/ResultsScreen';
@@ -65,6 +67,7 @@ import type {
 } from './types/game';
 
 const AIM_ASSIST_STORAGE_KEY = 'apex_aim_lab_aim_assist_v1';
+const AIM_ASSIST_VISIBLE_STORAGE_KEY = 'apex_aim_lab_aim_assist_visible_v1';
 
 function loadInitialAimAssist(): AimAssistConfig {
   try {
@@ -81,6 +84,16 @@ function loadInitialAimAssist(): AimAssistConfig {
   }
 }
 
+function loadInitialAimAssistVisible(): boolean {
+  try {
+    const raw = window.localStorage.getItem(AIM_ASSIST_VISIBLE_STORAGE_KEY);
+    if (raw === null) return true;
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 type Screen = 'lobby' | 'training' | 'results';
 
 export default function App() {
@@ -90,6 +103,10 @@ export default function App() {
   const [armorTier, setArmorTier] = useState<ArmorTier>('purple');
   const [dummyFireMode, setDummyFireMode] = useState<DummyFireMode>('normal');
   const [aimAssist, setAimAssist] = useState<AimAssistConfig>(loadInitialAimAssist);
+  const [aimAssistVisible, setAimAssistVisible] = useState<boolean>(
+    loadInitialAimAssistVisible
+  );
+  const [aimAssistAdminOpen, setAimAssistAdminOpen] = useState(false);
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
 
   useEffect(() => {
@@ -99,6 +116,29 @@ export default function App() {
       // Ignore storage quota/access errors
     }
   }, [aimAssist]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        AIM_ASSIST_VISIBLE_STORAGE_KEY,
+        String(aimAssistVisible)
+      );
+    } catch {
+      // Ignore storage quota/access errors
+    }
+  }, [aimAssistVisible]);
+
+  const handleConfirmAimAssistVisibility = (nextVisible: boolean) => {
+    setAimAssistVisible(nextVisible);
+    if (!nextVisible) {
+      setAimAssist((prev) => (prev.enabled ? { ...prev, enabled: false } : prev));
+    }
+  };
+
+  const effectiveAimAssist = useMemo<AimAssistConfig>(
+    () => (aimAssistVisible ? aimAssist : { ...aimAssist, enabled: false }),
+    [aimAssist, aimAssistVisible]
+  );
   const [weapons, setWeapons] = useState<WeaponDefinition[]>(DEFAULT_WEAPON_LIST);
   const [lastResult, setLastResult] = useState<SessionResult | null>(null);
   const [arenaKey, setArenaKey] = useState(1);
@@ -369,11 +409,13 @@ export default function App() {
           initialWeaponId={currentWeapon.id}
           armorTier={armorTier}
           dummyFireMode={dummyFireMode}
-          aimAssist={aimAssist}
+          aimAssist={effectiveAimAssist}
+          aimAssistVisible={aimAssistVisible}
           settings={settings}
           onChangeArmor={setArmorTier}
           onChangeDummyFireMode={setDummyFireMode}
           onChangeAimAssist={setAimAssist}
+          onOpenAimAssistAdmin={() => setAimAssistAdminOpen(true)}
           onChangeWeapon={setSelectedWeapon}
           onOpenSettings={() => openSettingsAt('general')}
           onOpenKeybinds={() => openSettingsAt('keybinds')}
@@ -817,86 +859,111 @@ export default function App() {
                   </div>
 
                   {/* Aim Assist Controls */}
-                  <div className="rounded-xl border border-slate-800 bg-[#0b0f18] p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-wider text-slate-300">
-                        <Target className="h-3.5 w-3.5 text-[#00f5d4]" />
-                        エイムアシスト (AIM ASSIST)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAimAssist((prev) => ({
-                            ...prev,
-                            enabled: !prev.enabled,
-                          }))
-                        }
-                        className={`rounded-md border px-2.5 py-0.5 text-[11px] font-bold tracking-wider transition cursor-pointer ${
-                          aimAssist.enabled
-                            ? 'border-[#00f5d4] bg-[#00f5d4]/20 text-[#00f5d4]'
-                            : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
-                        }`}
-                      >
-                        {aimAssist.enabled ? 'ON' : 'OFF'}
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {(
-                        [
-                          { v: 0.3, label: '0.3 PC' },
-                          { v: 0.4, label: '0.4 旧PC' },
-                          { v: 0.6, label: '0.6 CS' },
-                          { v: 0.8, label: '0.8 強' },
-                        ] as const
-                      ).map((preset) => {
-                        const isMatch =
-                          Math.abs(aimAssist.strength - preset.v) < 0.01;
-                        return (
+                  {aimAssistVisible ? (
+                    <div className="rounded-xl border border-slate-800 bg-[#0b0f18] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-wider text-slate-300">
+                          <Target className="h-3.5 w-3.5 text-[#00f5d4]" />
+                          エイムアシスト (AIM ASSIST)
+                        </span>
+                        <div className="flex items-center gap-1.5">
                           <button
-                            key={preset.v}
+                            type="button"
+                            onClick={() => setAimAssistAdminOpen(true)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:border-slate-500 hover:text-white transition cursor-pointer"
+                            title="エイムアシストの表示／非表示を管理（パスワード認証）"
+                          >
+                            <Lock className="h-2.5 w-2.5 text-slate-400" />
+                            管理
+                          </button>
+                          <button
                             type="button"
                             onClick={() =>
-                              setAimAssist({
-                                enabled: true,
-                                strength: preset.v,
-                              })
+                              setAimAssist((prev) => ({
+                                ...prev,
+                                enabled: !prev.enabled,
+                              }))
                             }
-                            className={`rounded border px-1.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
-                              aimAssist.enabled && isMatch
-                                ? 'border-[#00f5d4]/80 bg-[#00f5d4]/15 text-[#00f5d4]'
-                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                            className={`rounded-md border px-2.5 py-0.5 text-[11px] font-bold tracking-wider transition cursor-pointer ${
+                              aimAssist.enabled
+                                ? 'border-[#00f5d4] bg-[#00f5d4]/20 text-[#00f5d4]'
+                                : 'border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800'
                             }`}
                           >
-                            {preset.label}
+                            {aimAssist.enabled ? 'ON' : 'OFF'}
                           </button>
-                        );
-                      })}
-                    </div>
+                        </div>
+                      </div>
 
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-[10px] text-slate-400 shrink-0">
-                        強度
-                      </span>
-                      <input
-                        type="range"
-                        min="0.1"
-                        max="1.0"
-                        step="0.05"
-                        value={aimAssist.strength}
-                        onChange={(e) =>
-                          setAimAssist((prev) => ({
-                            ...prev,
-                            strength: Number(e.target.value),
-                          }))
-                        }
-                        className="flex-1 accent-[#00f5d4]"
-                      />
-                      <span className="w-9 text-right font-mono-num text-[11px] font-bold text-[#00f5d4]">
-                        {aimAssist.strength.toFixed(2)}
-                      </span>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(
+                          [
+                            { v: 0.3, label: '0.3 PC' },
+                            { v: 0.4, label: '0.4 旧PC' },
+                            { v: 0.6, label: '0.6 CS' },
+                            { v: 0.8, label: '0.8 強' },
+                          ] as const
+                        ).map((preset) => {
+                          const isMatch =
+                            Math.abs(aimAssist.strength - preset.v) < 0.01;
+                          return (
+                            <button
+                              key={preset.v}
+                              type="button"
+                              onClick={() =>
+                                setAimAssist({
+                                  enabled: true,
+                                  strength: preset.v,
+                                })
+                              }
+                              className={`rounded border px-1.5 py-1 text-[10px] font-semibold transition cursor-pointer ${
+                                aimAssist.enabled && isMatch
+                                  ? 'border-[#00f5d4]/80 bg-[#00f5d4]/15 text-[#00f5d4]'
+                                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:bg-slate-800'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          強度
+                        </span>
+                        <input
+                          type="range"
+                          min="0.1"
+                          max="1.0"
+                          step="0.05"
+                          value={aimAssist.strength}
+                          onChange={(e) =>
+                            setAimAssist((prev) => ({
+                              ...prev,
+                              strength: Number(e.target.value),
+                            }))
+                          }
+                          className="flex-1 accent-[#00f5d4]"
+                        />
+                        <span className="w-9 text-right font-mono-num text-[11px] font-bold text-[#00f5d4]">
+                          {aimAssist.strength.toFixed(2)}
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setAimAssistAdminOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-800/90 bg-[#0b0f18]/70 px-2.5 py-1 text-[10px] font-medium text-slate-500 hover:border-slate-600 hover:text-slate-300 transition cursor-pointer"
+                        title="管理"
+                      >
+                        <Lock className="h-3 w-3" />
+                        管理
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Launch Button */}
@@ -980,11 +1047,13 @@ export default function App() {
         isOpen={settingsOpen}
         initialTab={settingsInitialTab}
         settings={settings}
-        aimAssist={aimAssist}
+        aimAssist={effectiveAimAssist}
+        aimAssistVisible={aimAssistVisible}
         isSignedIn={Boolean(user)}
         userEmail={user?.email ?? null}
         onChange={setSettings}
         onChangeAimAssist={setAimAssist}
+        onOpenAimAssistAdmin={() => setAimAssistAdminOpen(true)}
         onSaveToCloud={handleSaveSettingsToCloud}
         onClose={() => setSettingsOpen(false)}
       />
@@ -1010,6 +1079,13 @@ export default function App() {
         onSignIn={handleHeaderSignIn}
         onDeleteSession={handleDeleteSession}
         onClose={() => setAnalyticsOpen(false)}
+      />
+
+      <AimAssistAdminModal
+        isOpen={aimAssistAdminOpen}
+        isAimAssistVisible={aimAssistVisible}
+        onConfirmVisibility={handleConfirmAimAssistVisibility}
+        onClose={() => setAimAssistAdminOpen(false)}
       />
     </>
   );
