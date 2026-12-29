@@ -382,12 +382,12 @@
         "archetype": {
           "type": "string",
           "description": "3D viewmodel and audio profile archetype",
-          "pattern": "^(smg|ar|pistol|shotgun)$"
+          "pattern": "^(smg|ar|lmg|marksman|sniper|shotgun|pistol)$"
         },
         "spreadPattern": {
           "type": "string",
           "description": "Pellet spread pattern shape",
-          "pattern": "^(cone|star|horizontal)$"
+          "pattern": "^(cone|star|horizontal|triangle|figure8)$"
         },
         "rpm": {
           "type": "integer",

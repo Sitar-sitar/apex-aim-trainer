@@ -15,12 +15,15 @@ import {
 import {
   DEFAULT_WEAPON_IDS,
   DEFAULT_WEAPON_LIST,
+  WEAPON_ARCHETYPE_META,
+  WEAPON_ARCHETYPE_ORDER,
   createNewWeaponTemplate,
   sanitizeWeaponDefinition,
 } from '../data/weapons';
 import { getStandaloneUrl } from '../lib/firebase';
 import type {
   RecoilStep,
+  SpreadPattern,
   WeaponArchetype,
   WeaponDefinition,
 } from '../types/game';
@@ -45,12 +48,11 @@ interface Props {
   onClose: () => void;
 }
 
-const ARCHETYPES: { id: WeaponArchetype; label: string }[] = [
-  { id: 'smg', label: 'SMG (軽量・高速)' },
-  { id: 'ar', label: 'AR (中距離バランス)' },
-  { id: 'pistol', label: 'Pistol (高機動単発)' },
-  { id: 'shotgun', label: 'Shotgun (散弾・チョーク)' },
-];
+const ARCHETYPES: { id: WeaponArchetype; label: string }[] =
+  WEAPON_ARCHETYPE_ORDER.map((id) => ({
+    id,
+    label: WEAPON_ARCHETYPE_META[id].editorLabel,
+  }));
 
 const ACCENTS = ['#f43f5e', '#38bdf8', '#f59e0b', '#a855f7', '#00f5d4', '#22c55e'];
 
@@ -68,6 +70,7 @@ export const WeaponEditorModal: React.FC<Props> = ({
   const [draft, setDraft] = useState<WeaponDefinition>(
     () => weapons.find((w) => w.id === selectedWeaponId) ?? weapons[0] ?? DEFAULT_WEAPON_LIST[0]
   );
+  const [filterArchetype, setFilterArchetype] = useState<'all' | WeaponArchetype>('all');
   const [patternText, setPatternText] = useState('');
   const [patternError, setPatternError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -295,39 +298,72 @@ export const WeaponEditorModal: React.FC<Props> = ({
               </button>
             </div>
 
+            <div className="flex flex-wrap gap-1 pb-1">
+              <button
+                type="button"
+                onClick={() => setFilterArchetype('all')}
+                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
+                  filterArchetype === 'all'
+                    ? 'bg-rose-500/25 text-rose-200 border border-rose-500/50'
+                    : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                ALL
+              </button>
+              {WEAPON_ARCHETYPE_ORDER.map((arch) => (
+                <button
+                  key={arch}
+                  type="button"
+                  onClick={() => setFilterArchetype(arch)}
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
+                    filterArchetype === arch
+                      ? 'bg-[#00f5d4]/20 text-[#00f5d4] border border-[#00f5d4]/50'
+                      : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  {WEAPON_ARCHETYPE_META[arch].shortLabel}
+                </button>
+              ))}
+            </div>
+
             <div className="flex md:flex-col gap-1.5 overflow-x-auto md:overflow-x-visible pb-1 md:pb-0">
-              {weapons.map((w) => {
-                const active = w.id === draft.id;
-                return (
-                  <button
-                    key={w.id}
-                    type="button"
-                    onClick={() => selectWeaponForEdit(w)}
-                    className={`shrink-0 md:w-full rounded-lg border px-3 py-2 text-left transition cursor-pointer ${
-                      active
-                        ? 'border-slate-500 bg-slate-800/90'
-                        : 'border-slate-800/90 bg-[#101622] hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className="font-display text-xs font-bold truncate"
-                        style={{ color: w.accentColor }}
-                      >
-                        {w.name}
-                      </span>
-                      {w.isCustom && (
-                        <span className="rounded bg-[#00f5d4]/15 px-1 py-0.2 text-[9px] font-bold text-[#00f5d4]">
-                          MOD
+              {weapons
+                .filter(
+                  (w) =>
+                    filterArchetype === 'all' || w.archetype === filterArchetype
+                )
+                .map((w) => {
+                  const active = w.id === draft.id;
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => selectWeaponForEdit(w)}
+                      className={`shrink-0 md:w-full rounded-lg border px-3 py-2 text-left transition cursor-pointer ${
+                        active
+                          ? 'border-slate-500 bg-slate-800/90'
+                          : 'border-slate-800/90 bg-[#101622] hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className="font-display text-xs font-bold truncate"
+                          style={{ color: w.accentColor }}
+                        >
+                          {w.name}
                         </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 font-mono-num text-[10px] text-slate-400">
-                      {w.rpm} RPM · {w.bodyDamage}/{w.headDamage} DMG
-                    </div>
-                  </button>
-                );
-              })}
+                        {w.isCustom && (
+                          <span className="rounded bg-[#00f5d4]/15 px-1 py-0.2 text-[9px] font-bold text-[#00f5d4]">
+                            MOD
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 font-mono-num text-[10px] text-slate-400">
+                        {w.rpm} RPM · {w.bodyDamage}/{w.headDamage} DMG
+                      </div>
+                    </button>
+                  );
+                })}
             </div>
 
             <div className="pt-2 border-t border-slate-800/80 flex gap-1.5">
@@ -547,14 +583,16 @@ export const WeaponEditorModal: React.FC<Props> = ({
                   onChange={(e) =>
                     updateField(
                       'spreadPattern',
-                      e.target.value as 'cone' | 'star' | 'horizontal'
+                      e.target.value as SpreadPattern
                     )
                   }
                   className="mt-1 w-full rounded bg-slate-900 px-2 py-1 text-xs text-white border border-slate-700"
                 >
-                  <option value="cone">通常円形 (SMG / AR / Pistol)</option>
+                  <option value="cone">通常円形 (SMG / AR / LMG / Sniper / Pistol)</option>
                   <option value="star">星型11発 (Peacekeeper系)</option>
-                  <option value="horizontal">横一列8発 (Mastiff系)</option>
+                  <option value="horizontal">横一列 (Mastiff 8発 / Triple Take 3発)</option>
+                  <option value="triangle">三角3発 (Mozambique系)</option>
+                  <option value="figure8">8の字8発 (EVA-8系)</option>
                 </select>
               </div>
             </div>
@@ -578,7 +616,7 @@ export const WeaponEditorModal: React.FC<Props> = ({
                     onChange={(e) => updateField('hasRampUp', e.target.checked)}
                     className="accent-lime-400"
                   />
-                  <span>エネルギーチャージ加速 (ネメシス型)</span>
+                  <span>チャージ / スピンアップ加速 (ネメシス・ディヴォーション型)</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input

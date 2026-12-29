@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import { ARMOR_TIERS, MODES } from '../data/modes';
 import {
   APEX_M_YAW,
+  EVA8_PELLET_OFFSETS,
   MASTIFF_PELLET_OFFSETS,
+  MOZAMBIQUE_PELLET_OFFSETS,
   PK_PELLET_OFFSETS,
+  TRIPLE_TAKE_PELLET_OFFSETS,
   apexFovToVerticalDeg,
   getWeaponOrFallback,
 } from '../data/weapons';
@@ -620,6 +623,12 @@ export class AimEngine {
     this.enemyProjectiles = [];
   }
 
+  private isAkimboWeapon(weapon: WeaponDefinition): boolean {
+    return (
+      weapon.id.includes('akimbo') || weapon.id === 'mozambique_shotgun'
+    );
+  }
+
   public setWeapon(weaponId: WeaponId) {
     const next = getWeaponOrFallback(this.weapons, weaponId);
     if (this.weaponId === next.id) return;
@@ -630,6 +639,7 @@ export class AimEngine {
     this.fireCooldown = 0.14;
     this.burstRemaining = 0;
     this.burstQueued = false;
+    this.nemesisCharge = 0;
     this.recoilShotIndex = 0;
     this.chokeProgress = 0;
     this.buildViewmodel(next);
@@ -1138,7 +1148,39 @@ export class AimEngine {
       metalness: 0.85,
     });
 
-    if (weapon.archetype === 'smg') {
+    const isAkimbo = this.isAkimboWeapon(weapon);
+
+    if (weapon.id === 'bocek_marksman') {
+      // Sleek Compound Bow viewmodel (riser, upper/lower limbs, sight pin, string)
+      const riser = new THREE.Mesh(
+        new THREE.BoxGeometry(0.032, 0.24, 0.045),
+        bodyMat
+      );
+      const upperLimb = new THREE.Mesh(
+        new THREE.BoxGeometry(0.022, 0.22, 0.028),
+        barrelMat
+      );
+      upperLimb.position.set(0, 0.19, 0.04);
+      upperLimb.rotation.x = 0.38;
+      const lowerLimb = new THREE.Mesh(
+        new THREE.BoxGeometry(0.022, 0.22, 0.028),
+        barrelMat
+      );
+      lowerLimb.position.set(0, -0.19, 0.04);
+      lowerLimb.rotation.x = -0.38;
+      const arrow = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.005, 0.005, 0.48, 8),
+        accentMat
+      );
+      arrow.rotation.x = Math.PI / 2;
+      arrow.position.set(-0.022, 0.02, -0.14);
+      const sightRing = new THREE.Mesh(
+        new THREE.BoxGeometry(0.028, 0.028, 0.018),
+        accentMat
+      );
+      sightRing.position.set(-0.028, 0.065, -0.02);
+      this.viewmodelGroup.add(riser, upperLimb, lowerLimb, arrow, sightRing);
+    } else if (weapon.archetype === 'smg') {
       const receiver = new THREE.Mesh(
         new THREE.BoxGeometry(0.068, 0.085, 0.38),
         bodyMat
@@ -1183,39 +1225,158 @@ export class AimEngine {
       );
       sightFrame.position.set(0, 0.062, 0.02);
       this.viewmodelGroup.add(receiver, barrel, stripe, sightFrame);
+    } else if (weapon.archetype === 'lmg') {
+      const receiver = new THREE.Mesh(
+        new THREE.BoxGeometry(0.095, 0.105, 0.52),
+        bodyMat
+      );
+      const shroud = new THREE.Mesh(
+        new THREE.BoxGeometry(0.068, 0.058, 0.32),
+        barrelMat
+      );
+      shroud.position.set(0, 0.015, -0.36);
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.018, 0.02, 0.42, 10),
+        barrelMat
+      );
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0, 0.015, -0.44);
+      const ammoBox = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.115, 0.14),
+        barrelMat
+      );
+      ammoBox.position.set(-0.02, -0.085, -0.06);
+      const topRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.078, 0.018, 0.42),
+        accentMat
+      );
+      topRail.position.set(0, 0.058, -0.04);
+      this.viewmodelGroup.add(receiver, shroud, barrel, ammoBox, topRail);
+    } else if (weapon.archetype === 'marksman') {
+      const receiver = new THREE.Mesh(
+        new THREE.BoxGeometry(0.058, 0.082, 0.52),
+        bodyMat
+      );
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.012, 0.014, 0.44, 10),
+        barrelMat
+      );
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0, 0.016, -0.42);
+      const opticTube = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.02, 0.022, 0.16, 12),
+        barrelMat
+      );
+      opticTube.rotation.x = Math.PI / 2;
+      opticTube.position.set(0, 0.068, -0.02);
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.062, 0.014, 0.36),
+        accentMat
+      );
+      stripe.position.set(0, 0.02, -0.08);
+      this.viewmodelGroup.add(receiver, barrel, opticTube, stripe);
+    } else if (weapon.archetype === 'sniper') {
+      const receiver = new THREE.Mesh(
+        new THREE.BoxGeometry(0.064, 0.09, 0.56),
+        bodyMat
+      );
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.014, 0.017, 0.58, 10),
+        barrelMat
+      );
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0, 0.018, -0.52);
+      const muzzleBrake = new THREE.Mesh(
+        new THREE.BoxGeometry(0.042, 0.036, 0.07),
+        accentMat
+      );
+      muzzleBrake.position.set(0, 0.018, -0.82);
+      const scopeTube = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.026, 0.024, 0.24, 12),
+        barrelMat
+      );
+      scopeTube.rotation.x = Math.PI / 2;
+      scopeTube.position.set(0, 0.082, -0.05);
+      const scopeAccent = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.028, 0.028, 0.024, 12),
+        accentMat
+      );
+      scopeAccent.rotation.x = Math.PI / 2;
+      scopeAccent.position.set(0, 0.082, -0.16);
+      this.viewmodelGroup.add(
+        receiver,
+        barrel,
+        muzzleBrake,
+        scopeTube,
+        scopeAccent
+      );
     } else if (weapon.archetype === 'pistol') {
-      const slide = new THREE.Mesh(
-        new THREE.BoxGeometry(0.056, 0.075, 0.32),
-        bodyMat
-      );
-      const cyl = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.034, 0.034, 0.08, 12),
-        barrelMat
-      );
-      cyl.rotation.x = Math.PI / 2;
-      cyl.position.set(0, -0.01, -0.04);
-      const sight = new THREE.Mesh(
-        new THREE.BoxGeometry(0.02, 0.022, 0.24),
-        accentMat
-      );
-      sight.position.set(0, 0.045, -0.02);
-      this.viewmodelGroup.add(slide, cyl, sight);
+      const buildOnePistol = () => {
+        const g = new THREE.Group();
+        const slide = new THREE.Mesh(
+          new THREE.BoxGeometry(0.056, 0.075, 0.32),
+          bodyMat
+        );
+        const cyl = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.034, 0.034, 0.08, 12),
+          barrelMat
+        );
+        cyl.rotation.x = Math.PI / 2;
+        cyl.position.set(0, -0.01, -0.04);
+        const sight = new THREE.Mesh(
+          new THREE.BoxGeometry(0.02, 0.022, 0.24),
+          accentMat
+        );
+        sight.position.set(0, 0.045, -0.02);
+        g.add(slide, cyl, sight);
+        return g;
+      };
+      const rightGun = buildOnePistol();
+      this.viewmodelGroup.add(rightGun);
+      if (isAkimbo) {
+        const leftGun = buildOnePistol();
+        leftGun.position.set(-0.44, 0, 0);
+        this.viewmodelGroup.add(leftGun);
+      }
     } else {
-      const frame = new THREE.Mesh(
-        new THREE.BoxGeometry(0.082, 0.098, 0.46),
-        bodyMat
-      );
-      const twinBarrel = new THREE.Mesh(
-        new THREE.BoxGeometry(0.068, 0.038, 0.32),
-        barrelMat
-      );
-      twinBarrel.position.set(0, 0.025, -0.32);
-      const energySide = new THREE.Mesh(
-        new THREE.BoxGeometry(0.088, 0.02, 0.32),
-        accentMat
-      );
-      energySide.position.set(0, 0.01, -0.08);
-      this.viewmodelGroup.add(frame, twinBarrel, energySide);
+      const buildOneShotgun = () => {
+        const g = new THREE.Group();
+        const frame = new THREE.Mesh(
+          new THREE.BoxGeometry(
+            isAkimbo ? 0.062 : 0.082,
+            isAkimbo ? 0.08 : 0.098,
+            isAkimbo ? 0.34 : 0.46
+          ),
+          bodyMat
+        );
+        const twinBarrel = new THREE.Mesh(
+          new THREE.BoxGeometry(
+            isAkimbo ? 0.052 : 0.068,
+            0.036,
+            isAkimbo ? 0.2 : 0.32
+          ),
+          barrelMat
+        );
+        twinBarrel.position.set(0, 0.022, isAkimbo ? -0.22 : -0.32);
+        const energySide = new THREE.Mesh(
+          new THREE.BoxGeometry(
+            isAkimbo ? 0.068 : 0.088,
+            0.018,
+            isAkimbo ? 0.22 : 0.32
+          ),
+          accentMat
+        );
+        energySide.position.set(0, 0.01, -0.06);
+        g.add(frame, twinBarrel, energySide);
+        return g;
+      };
+      const rightSg = buildOneShotgun();
+      this.viewmodelGroup.add(rightSg);
+      if (isAkimbo) {
+        const leftSg = buildOneShotgun();
+        leftSg.position.set(-0.44, 0, 0);
+        this.viewmodelGroup.add(leftSg);
+      }
     }
 
     this.viewmodelGroup.position.set(0.24, -0.22, -0.45);
@@ -2559,13 +2720,19 @@ export class AimEngine {
         ? 1 - this.nemesisCharge * 0.52
         : 1;
       this.fireCooldown = Math.max(0.08, weapon.burstDelaySec * rampFactor);
+    } else if (weapon.hasRampUp && weapon.burstCount === 1) {
+      // Full-auto spin-up (e.g. Devotion LMG): starts ~44% RPM and ramps to 100% RPM
+      this.nemesisCharge = Math.min(1, this.nemesisCharge + 0.085);
+      this.timeSinceNemesisBurst = 0;
+      const spinMult = 1 + (1 - this.nemesisCharge) * 1.25;
+      this.fireCooldown = (60 / weapon.rpm) * spinMult;
     } else {
       this.fireCooldown = 60 / weapon.rpm;
     }
 
     this.timeSinceLastShot = 0;
     this.totalPrimaryShots++;
-    this.sound.playShot(weapon.archetype);
+    this.sound.playShot(weapon.archetype, weapon.id);
 
     const smoothingActive =
       this.settings.recoilEnabled &&
@@ -2588,7 +2755,8 @@ export class AimEngine {
       spreadDeg *= 0.65;
     }
     if (weapon.hasChoke && this.isAds) {
-      spreadDeg = weapon.adsSpreadDeg * (1 - this.chokeProgress * 0.72);
+      const chokeTighten = weapon.archetype === 'marksman' ? 0.92 : 0.72;
+      spreadDeg = weapon.adsSpreadDeg * (1 - this.chokeProgress * chokeTighten);
     }
     if (!this.isGrounded) {
       spreadDeg += 1.35;
@@ -2615,8 +2783,16 @@ export class AimEngine {
       this.camera.quaternion
     );
 
+    const isAkimbo = this.isAkimboWeapon(weapon);
+    const muzzleX = isAkimbo
+      ? this.totalPrimaryShots % 2 === 0
+        ? -0.2
+        : 0.2
+      : this.isAds
+        ? 0.02
+        : 0.22;
     const muzzleOrigin = new THREE.Vector3(
-      this.isAds ? 0.02 : 0.22,
+      muzzleX,
       -0.16,
       -0.55
     ).applyMatrix4(this.camera.matrixWorld);
@@ -2640,9 +2816,20 @@ export class AimEngine {
         dxDeg = ox * spreadDeg + (Math.random() - 0.5) * 0.16;
         dyDeg = oy * spreadDeg + (Math.random() - 0.5) * 0.16;
       } else if (weapon.spreadPattern === 'horizontal' && pellets > 1) {
-        const [ox, oy] = MASTIFF_PELLET_OFFSETS[p % MASTIFF_PELLET_OFFSETS.length];
-        dxDeg = ox * spreadDeg + (Math.random() - 0.5) * 0.14;
-        dyDeg = oy * (spreadDeg * 0.25) + (Math.random() - 0.5) * 0.12;
+        const table =
+          pellets === 3 ? TRIPLE_TAKE_PELLET_OFFSETS : MASTIFF_PELLET_OFFSETS;
+        const [ox, oy] = table[p % table.length];
+        dxDeg = ox * spreadDeg + (Math.random() - 0.5) * 0.1;
+        dyDeg = oy * (spreadDeg * 0.25) + (Math.random() - 0.5) * 0.08;
+      } else if (weapon.spreadPattern === 'triangle' && pellets > 1) {
+        const [ox, oy] =
+          MOZAMBIQUE_PELLET_OFFSETS[p % MOZAMBIQUE_PELLET_OFFSETS.length];
+        dxDeg = ox * spreadDeg + (Math.random() - 0.5) * 0.1;
+        dyDeg = oy * spreadDeg + (Math.random() - 0.5) * 0.1;
+      } else if (weapon.spreadPattern === 'figure8' && pellets > 1) {
+        const [ox, oy] = EVA8_PELLET_OFFSETS[p % EVA8_PELLET_OFFSETS.length];
+        dxDeg = ox * spreadDeg + (Math.random() - 0.5) * 0.16;
+        dyDeg = oy * spreadDeg + (Math.random() - 0.5) * 0.16;
       } else {
         const angle = Math.random() * Math.PI * 2;
         const radius = Math.sqrt(Math.random()) * spreadDeg;
@@ -3708,8 +3895,15 @@ export class AimEngine {
     }
 
     this.timeSinceNemesisBurst += dt;
-    if (this.timeSinceNemesisBurst > 5.0 && this.nemesisCharge > 0) {
-      this.nemesisCharge = Math.max(0, this.nemesisCharge - 0.15 * dt);
+    const rampDecayDelay =
+      weapon.hasRampUp && weapon.burstCount === 1 ? 0.35 : 5.0;
+    const rampDecayRate =
+      weapon.hasRampUp && weapon.burstCount === 1 ? 0.85 : 0.15;
+    if (this.timeSinceNemesisBurst > rampDecayDelay && this.nemesisCharge > 0) {
+      this.nemesisCharge = Math.max(
+        0,
+        this.nemesisCharge - rampDecayRate * dt
+      );
     }
 
     if (this.isReloading) {
@@ -4374,12 +4568,16 @@ export class AimEngine {
     this.vmRecoilZ *= Math.exp(-18 * dt);
     this.vmRecoilPitch *= Math.exp(-16 * dt);
 
+    const activeWeapon = this.getActiveWeapon();
+    const isAkimbo = this.isAkimboWeapon(activeWeapon);
     const hipPos = new THREE.Vector3(
-      0.24 - this.crouchBlend * 0.03,
+      (isAkimbo ? 0.22 : 0.24) - this.crouchBlend * 0.03,
       -0.22 - this.crouchBlend * 0.025,
       -0.46
     );
-    const adsPos = new THREE.Vector3(0.0, -0.145, -0.34);
+    const adsPos = isAkimbo
+      ? new THREE.Vector3(0.22, -0.18, -0.4)
+      : new THREE.Vector3(0.0, -0.145, -0.34);
     const climbHide = this.isWallClimbing ? 0.16 : this.isMantling ? 0.12 : 0;
     const vmPos = hipPos.lerp(adsPos, this.adsBlend);
     vmPos.x += sx;

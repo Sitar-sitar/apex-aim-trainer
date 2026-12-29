@@ -21,8 +21,8 @@ rules_version = '2';
 //            crosshairDynamic (bool), updatedAt (timestamp == request.time)
 // 3. Collection user_weapons/{weaponDocId} (doc ID == "{uid}_{weaponId}")
 //    Fields: ownerId (string, immutable), id (slug string 2..40, immutable), name (1..40),
-//            category (1..30), inspiredBy (1..40), description (1..240), archetype (smg|ar|pistol|shotgun),
-//            spreadPattern (cone|star|horizontal), rpm (30..1800), magSize (1..60), reloadSec (0.3..6.0),
+//            category (1..30), inspiredBy (1..40), description (1..240), archetype (smg|ar|lmg|marksman|sniper|shotgun|pistol),
+//            spreadPattern (cone|star|horizontal|triangle|figure8), rpm (30..1800), magSize (1..60), reloadSec (0.3..6.0),
 //            bodyDamage (1..200), headDamage (1..400), pellets (1..16), burstCount (1..6),
 //            burstDelaySec (0..1.5), hasRampUp (bool), adsZoom (1.0..4.0), adsStrafeMult (0.25..1.2),
 //            hipSpreadDeg (0..12), adsSpreadDeg (0..12), isAuto (bool), hasChoke (bool),
@@ -235,8 +235,8 @@ service cloud.firestore {
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 30
         && data.inspiredBy is string && data.inspiredBy.size() >= 1 && data.inspiredBy.size() <= 40
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 240
-        && data.archetype in ['smg', 'ar', 'pistol', 'shotgun']
-        && data.spreadPattern in ['cone', 'star', 'horizontal']
+        && data.archetype in ['smg', 'ar', 'lmg', 'marksman', 'sniper', 'shotgun', 'pistol']
+        && data.spreadPattern in ['cone', 'star', 'horizontal', 'triangle', 'figure8']
         && isIntInRange(data.rpm, 30, 1800)
         && isIntInRange(data.magSize, 1, 60)
         && isInRange(data.reloadSec, 0.3, 6.0)

@@ -6,6 +6,7 @@ interface Props {
   dynamicSpreadPx: number;
   hitMarker: LiveHudState['hitMarker'];
   isShotgun: boolean;
+  isSniper?: boolean;
   chokeProgress: number;
   isAds: boolean;
 }
@@ -15,6 +16,7 @@ export const CrosshairOverlay: React.FC<Props> = ({
   dynamicSpreadPx,
   hitMarker,
   isShotgun,
+  isSniper = false,
   chokeProgress,
   isAds,
 }) => {
@@ -93,7 +95,7 @@ export const CrosshairOverlay: React.FC<Props> = ({
           />
         )}
 
-        {/* PK-11 Precision Choke indicator ring */}
+        {/* PK-11 / Triple Take Precision Choke indicator ring */}
         {isShotgun && (
           <div
             style={{
@@ -109,6 +111,35 @@ export const CrosshairOverlay: React.FC<Props> = ({
               transition: 'width 50ms linear, height 50ms linear, left 50ms linear, top 50ms linear',
             }}
           />
+        )}
+
+        {/* Sniper ADS tactical stadia reticle */}
+        {isSniper && isAds && (
+          <svg
+            width={280}
+            height={280}
+            viewBox="-140 -140 280 280"
+            style={{
+              position: 'absolute',
+              left: -140,
+              top: -140,
+            }}
+          >
+            <circle
+              cx="0"
+              cy="0"
+              r="116"
+              fill="none"
+              stroke="rgba(148,163,184,0.35)"
+              strokeWidth="1.2"
+            />
+            <line x1="-116" y1="0" x2="-22" y2="0" stroke="rgba(148,163,184,0.5)" strokeWidth="1" />
+            <line x1="22" y1="0" x2="116" y2="0" stroke="rgba(148,163,184,0.5)" strokeWidth="1" />
+            <line x1="0" y1="22" x2="0" y2="116" stroke="rgba(148,163,184,0.5)" strokeWidth="1" />
+            <line x1="-8" y1="40" x2="8" y2="40" stroke="rgba(0,245,212,0.65)" strokeWidth="1.2" />
+            <line x1="-6" y1="64" x2="6" y2="64" stroke="rgba(0,245,212,0.55)" strokeWidth="1.1" />
+            <line x1="-4" y1="88" x2="4" y2="88" stroke="rgba(0,245,212,0.45)" strokeWidth="1" />
+          </svg>
         )}
 
         {/* Hitmarker X */}

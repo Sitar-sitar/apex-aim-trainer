@@ -51,17 +51,81 @@ export function sanitizeWeaponSlug(raw: string): string {
   return slug.length >= 2 ? slug : `custom_${Date.now().toString(36).slice(-5)}`;
 }
 
+export const WEAPON_ARCHETYPE_ORDER: WeaponArchetype[] = [
+  'smg',
+  'ar',
+  'lmg',
+  'marksman',
+  'sniper',
+  'shotgun',
+  'pistol',
+];
+
+export const WEAPON_ARCHETYPE_META: Record<
+  WeaponArchetype,
+  { id: WeaponArchetype; shortLabel: string; label: string; editorLabel: string }
+> = {
+  smg: {
+    id: 'smg',
+    shortLabel: 'SMG',
+    label: 'SMG',
+    editorLabel: 'SMG (軽量・高速)',
+  },
+  ar: {
+    id: 'ar',
+    shortLabel: 'AR',
+    label: 'AR',
+    editorLabel: 'AR (中距離バランス)',
+  },
+  lmg: {
+    id: 'lmg',
+    shortLabel: 'LMG',
+    label: 'LMG',
+    editorLabel: 'LMG (大容量・制圧)',
+  },
+  marksman: {
+    id: 'marksman',
+    shortLabel: 'MRK',
+    label: 'マークスマン',
+    editorLabel: 'Marksman (中遠距離単発)',
+  },
+  sniper: {
+    id: 'sniper',
+    shortLabel: 'SNP',
+    label: 'スナイパー',
+    editorLabel: 'Sniper (遠距離高威力)',
+  },
+  shotgun: {
+    id: 'shotgun',
+    shortLabel: 'SG',
+    label: 'ショットガン',
+    editorLabel: 'Shotgun (散弾・チョーク)',
+  },
+  pistol: {
+    id: 'pistol',
+    shortLabel: 'PST',
+    label: 'ピストル',
+    editorLabel: 'Pistol (高機動・アキンボ)',
+  },
+};
+
 export function sanitizeWeaponDefinition(
   input: Partial<WeaponDefinition> & { id?: string }
 ): WeaponDefinition {
-  const validArchetypes: WeaponArchetype[] = ['smg', 'ar', 'pistol', 'shotgun'];
+  const validArchetypes: WeaponArchetype[] = WEAPON_ARCHETYPE_ORDER;
   const archetype: WeaponArchetype = validArchetypes.includes(
     input.archetype as WeaponArchetype
   )
     ? (input.archetype as WeaponArchetype)
     : 'ar';
 
-  const validSpreads: SpreadPattern[] = ['cone', 'star', 'horizontal'];
+  const validSpreads: SpreadPattern[] = [
+    'cone',
+    'star',
+    'horizontal',
+    'triangle',
+    'figure8',
+  ];
   const spreadPattern: SpreadPattern = validSpreads.includes(
     input.spreadPattern as SpreadPattern
   )
@@ -251,4 +315,30 @@ export const MASTIFF_PELLET_OFFSETS: [number, number][] = [
   [0.43, -0.01],
   [0.71, 0.02],
   [1.0, -0.02],
+];
+
+/** Horizontal Triple Take pellet offsets (3 energy projectiles in a horizontal line) */
+export const TRIPLE_TAKE_PELLET_OFFSETS: [number, number][] = [
+  [-1.0, 0.0],
+  [0.0, 0.0],
+  [1.0, 0.0],
+];
+
+/** Triangular Mozambique pellet offsets (3 pellets: top + bottom-left + bottom-right) */
+export const MOZAMBIQUE_PELLET_OFFSETS: [number, number][] = [
+  [0.0, 0.62],
+  [-0.58, -0.38],
+  [0.58, -0.38],
+];
+
+/** Figure-8 EVA-8 Auto pellet offsets (8 pellets in iconic figure-8 shape) */
+export const EVA8_PELLET_OFFSETS: [number, number][] = [
+  [0.0, 0.88],
+  [0.42, 0.56],
+  [-0.42, 0.56],
+  [0.0, 0.1],
+  [0.48, -0.34],
+  [-0.48, -0.34],
+  [0.34, -0.82],
+  [-0.34, -0.82],
 ];

@@ -32,6 +32,8 @@ import {
 } from './data/modes';
 import {
   DEFAULT_WEAPON_LIST,
+  WEAPON_ARCHETYPE_META,
+  WEAPON_ARCHETYPE_ORDER,
   WEAPON_PATCH_VERSION,
   calcCmPer360,
   getWeaponOrFallback,
@@ -62,6 +64,7 @@ import type {
   SessionResult,
   StoredTrainingSession,
   UserSettings,
+  WeaponArchetype,
   WeaponDefinition,
   WeaponId,
 } from './types/game';
@@ -100,6 +103,9 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('lobby');
   const [selectedMode, setSelectedMode] = useState<ModeId>('close_strafe');
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('r99_smg');
+  const [weaponCategoryFilter, setWeaponCategoryFilter] = useState<
+    'all' | WeaponArchetype
+  >('all');
   const [armorTier, setArmorTier] = useState<ArmorTier>('purple');
   const [dummyFireMode, setDummyFireMode] = useState<DummyFireMode>('normal');
   const [aimAssist, setAimAssist] = useState<AimAssistConfig>(loadInitialAimAssist);
@@ -633,49 +639,91 @@ export default function App() {
                         武器編集・追加
                       </button>
                     </div>
-                    <div className="mb-2.5 flex items-center justify-between text-[10px] text-slate-400">
+                    <div className="mb-2 flex items-center justify-between text-[10px] text-slate-400">
                       <span className="rounded bg-slate-900 border border-slate-800 px-2 py-0.5 font-mono-num text-cyan-300">
                         {WEAPON_PATCH_VERSION}
                       </span>
                       <span>1〜0 / ホイール切替</span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-0.5">
-                      {weapons.map((w) => {
-                        const active = currentWeapon.id === w.id;
+                    {/* 7-class Apex weapon category tabs */}
+                    <div className="mb-2 flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setWeaponCategoryFilter('all')}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
+                          weaponCategoryFilter === 'all'
+                            ? 'border-rose-500/70 bg-rose-500/20 text-rose-200'
+                            : 'border-slate-800 bg-[#0b0f18] text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                        }`}
+                      >
+                        すべて ({weapons.length})
+                      </button>
+                      {WEAPON_ARCHETYPE_ORDER.map((arch) => {
+                        const count = weapons.filter(
+                          (w) => w.archetype === arch
+                        ).length;
+                        if (count === 0) return null;
+                        const active = weaponCategoryFilter === arch;
                         return (
                           <button
-                            key={w.id}
+                            key={arch}
                             type="button"
-                            onClick={() => setSelectedWeapon(w.id)}
-                            className={`rounded-lg border p-2.5 text-left transition cursor-pointer ${
+                            onClick={() => setWeaponCategoryFilter(arch)}
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
                               active
-                                ? 'border-slate-500 bg-slate-800/90'
-                                : 'border-slate-800 bg-[#0b0f18] hover:border-slate-700'
+                                ? 'border-[#00f5d4]/70 bg-[#00f5d4]/15 text-[#00f5d4]'
+                                : 'border-slate-800 bg-[#0b0f18] text-slate-400 hover:border-slate-700 hover:text-slate-200'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-1">
-                              <span
-                                className="font-display text-xs font-bold truncate"
-                                style={{ color: w.accentColor }}
-                              >
-                                {w.name}
-                              </span>
-                              <span className="font-mono-num text-[10px] text-slate-400 shrink-0">
-                                {w.magSize}発
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-400">
-                              <span className="truncate">{w.inspiredBy}</span>
-                              {w.isCustom && (
-                                <span className="ml-1 rounded bg-[#00f5d4]/15 px-1 text-[9px] font-bold text-[#00f5d4]">
-                                  MOD
-                                </span>
-                              )}
-                            </div>
+                            {WEAPON_ARCHETYPE_META[arch].shortLabel} ({count})
                           </button>
                         );
                       })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-0.5">
+                      {weapons
+                        .filter(
+                          (w) =>
+                            weaponCategoryFilter === 'all' ||
+                            w.archetype === weaponCategoryFilter
+                        )
+                        .map((w) => {
+                          const active = currentWeapon.id === w.id;
+                          return (
+                            <button
+                              key={w.id}
+                              type="button"
+                              onClick={() => setSelectedWeapon(w.id)}
+                              className={`rounded-lg border p-2.5 text-left transition cursor-pointer ${
+                                active
+                                  ? 'border-slate-500 bg-slate-800/90'
+                                  : 'border-slate-800 bg-[#0b0f18] hover:border-slate-700'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span
+                                  className="font-display text-xs font-bold truncate"
+                                  style={{ color: w.accentColor }}
+                                >
+                                  {w.name}
+                                </span>
+                                <span className="font-mono-num text-[10px] text-slate-400 shrink-0">
+                                  {w.magSize}発
+                                </span>
+                              </div>
+                              <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-400">
+                                <span className="truncate">{w.inspiredBy}</span>
+                                {w.isCustom && (
+                                  <span className="ml-1 rounded bg-[#00f5d4]/15 px-1 text-[9px] font-bold text-[#00f5d4]">
+                                    MOD
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
                     </div>
                   </div>
 
@@ -735,7 +783,9 @@ export default function App() {
                           <div className="rounded bg-slate-900 px-2 py-1 text-center">
                             <div className="text-slate-500">BODY/HEAD</div>
                             <div className="font-bold text-slate-200">
-                              {currentWeapon.bodyDamage}/{currentWeapon.headDamage}
+                              {currentWeapon.pellets > 1
+                                ? `${currentWeapon.bodyDamage * currentWeapon.pellets}/${currentWeapon.headDamage * currentWeapon.pellets}`
+                                : `${currentWeapon.bodyDamage}/${currentWeapon.headDamage}`}
                             </div>
                           </div>
                           <div className="rounded bg-slate-900 px-2 py-1 text-center">

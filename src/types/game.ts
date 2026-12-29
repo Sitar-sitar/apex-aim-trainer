@@ -9,8 +9,20 @@ export type ModeId =
 /** Dynamic weapon slug identifier (^[a-z0-9_-]{2,40}$) */
 export type WeaponId = string;
 
-export type WeaponArchetype = 'smg' | 'ar' | 'pistol' | 'shotgun';
-export type SpreadPattern = 'cone' | 'star' | 'horizontal';
+export type WeaponArchetype =
+  | 'smg'
+  | 'ar'
+  | 'lmg'
+  | 'marksman'
+  | 'sniper'
+  | 'shotgun'
+  | 'pistol';
+export type SpreadPattern =
+  | 'cone'
+  | 'star'
+  | 'horizontal'
+  | 'triangle'
+  | 'figure8';
 
 export interface RecoilStep {
   dx: number;

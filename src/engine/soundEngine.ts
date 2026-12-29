@@ -38,11 +38,45 @@ export class SoundEngine {
     return this.ctx;
   }
 
-  playShot(archetype: WeaponArchetype) {
+  playShot(archetype: WeaponArchetype, weaponId?: string) {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime;
     const master = this.volume;
+
+    // Special taut compound-bow twang & arrow whoosh for Bocek
+    if (weaponId === 'bocek_marksman') {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(2800, now);
+      hp.frequency.exponentialRampToValueAtTime(950, now + 0.08);
+      hp.Q.setValueAtTime(1.8, now);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.14 * master, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+      const twang = ctx.createOscillator();
+      const tGain = ctx.createGain();
+      twang.type = 'triangle';
+      twang.frequency.setValueAtTime(290, now);
+      twang.frequency.exponentialRampToValueAtTime(145, now + 0.11);
+      tGain.gain.setValueAtTime(0.22 * master, now);
+      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+      noise.connect(hp);
+      hp.connect(nGain);
+      nGain.connect(ctx.destination);
+      twang.connect(tGain);
+      tGain.connect(ctx.destination);
+
+      noise.start(now);
+      noise.stop(now + 0.1);
+      twang.start(now);
+      twang.stop(now + 0.13);
+      return;
+    }
 
     const noise = ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
@@ -52,6 +86,8 @@ export class SoundEngine {
 
     const osc = ctx.createOscillator();
     const oscGain = ctx.createGain();
+
+    let stopDelay = 0.24;
 
     if (archetype === 'smg') {
       filter.type = 'bandpass';
@@ -77,6 +113,44 @@ export class SoundEngine {
       osc.frequency.exponentialRampToValueAtTime(62, now + 0.065);
       oscGain.gain.setValueAtTime(0.15 * master, now);
       oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
+    } else if (archetype === 'lmg') {
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1080, now);
+      filter.Q.setValueAtTime(0.85, now);
+      noiseGain.gain.setValueAtTime(0.27 * master, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(148, now);
+      osc.frequency.exponentialRampToValueAtTime(46, now + 0.088);
+      oscGain.gain.setValueAtTime(0.22 * master, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.092);
+    } else if (archetype === 'marksman') {
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1850, now);
+      filter.frequency.exponentialRampToValueAtTime(420, now + 0.13);
+      filter.Q.setValueAtTime(0.8, now);
+      noiseGain.gain.setValueAtTime(0.28 * master, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(58, now + 0.13);
+      oscGain.gain.setValueAtTime(0.28 * master, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    } else if (archetype === 'sniper') {
+      stopDelay = 0.25;
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2800, now);
+      filter.frequency.exponentialRampToValueAtTime(160, now + 0.24);
+      noiseGain.gain.setValueAtTime(0.46 * master, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.245);
+
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(128, now);
+      osc.frequency.exponentialRampToValueAtTime(28, now + 0.23);
+      oscGain.gain.setValueAtTime(0.42 * master, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.245);
     } else if (archetype === 'pistol') {
       filter.type = 'lowpass';
       filter.frequency.setValueAtTime(2400, now);
@@ -112,9 +186,9 @@ export class SoundEngine {
     oscGain.connect(ctx.destination);
 
     noise.start(now);
-    noise.stop(now + 0.24);
+    noise.stop(now + stopDelay);
     osc.start(now);
-    osc.stop(now + 0.24);
+    osc.stop(now + stopDelay);
   }
 
   playHit(kind: 'shield' | 'flesh' | 'head') {

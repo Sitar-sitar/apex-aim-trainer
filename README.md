@@ -16,8 +16,15 @@
   - **フルカスタマイズ可能なキーコンフィグ（13アクション）**: キーボード・マウスサイドボタン (`Mouse3` / `Mouse4`)・中クリック (`Mouse1`)・スクロールホイール (`WheelUp` / `WheelDown`) に対応。ホールドしゃがみとトグルしゃがみの同時設定、3種のプリセット（ブラウザ推奨 / Apex 標準 (Ctrl) / ホイール武器切替）、キー重複警告、HUD・一時停止画面へのリアルタイム反映、クラウド同期に対応
 - **シーズン最新性能＆更新可能な武器データ構造 (`Season 31: Cipher / 2026-12-09`)**
   - デフォルト武器カタログは [`src/data/weapons.json`](src/data/weapons.json) として分離（シーズン毎のバランス変更もJSON更新のみで反映可能）
-  - アプリ内の **武器エディタ** からダメージ・RPM・マガジン・バースト・チャージ加速・リコイルパターン (`{ dx, dy }[]`)・スムージング閾値を編集／新規作成／JSON入出力／クラウド同期可能
-  - 収録10武器: **R-99 SMG**, **C.A.R. SMG**, **Volt SMG**, **R-301 Carbine**, **VK-47 Flatline**, **Nemesis Burst AR**（4点連続バースト＆エネルギーチャージ加速再現）, **Hemlok Burst AR**（3点バースト）, **Wingman**, **Peacekeeper**（星型11ペレット＋ADSチョーク）, **Mastiff Shotgun**（横一列8ペレット）
+  - アプリ内の **武器エディタ** からダメージ・RPM・マガジン・バースト・チャージ／スピンアップ加速・リコイルパターン (`{ dx, dy }[]`)・スムージング閾値を編集／新規作成／JSON入出力／クラウド同期可能
+  - **Season 31 全武器（全7カテゴリ・計31種）完全収録**:
+    - **SMG (5)**: R-99 SMG, C.A.R. SMG, Volt SMG, Alternator SMG, Prowler Burst PDW（5点バースト）
+    - **AR (5)**: R-301 Carbine, VK-47 Flatline, Nemesis Burst AR（4点バースト＆チャージ加速）, Hemlok Burst AR（S31復帰・3点バースト）, HAVOC Rifle
+    - **LMG (4)**: M600 Spitfire, L-STAR EMG（S31通常湧き復帰）, Devotion LMG（スピンアップ加速再現）, Rampage LMG
+    - **マークスマン (4)**: G7 Scout, Triple Take（横3発＋ADSチョーク）, 30-30 Repeater [CP], Bocek Compound Bow（専用弓モデル＆SFX）
+    - **スナイパー (4)**: Longbow DMR, Sentinel, Charge Rifle, Kraber .50-Cal [CP]（ADSスナイパースコープ照準）
+    - **ショットガン (4)**: Peacekeeper（星型11発＋チョーク）, Mastiff Shotgun（横一列8発）, EVA-8 Auto（8の字8発フルオート）, Akimbo Mozambique [CP]（二丁三角3発）
+    - **ピストル (5)**: Wingman（S31ヘビー弾化）, **Akimbo Wingman**（S31新登場・二丁2連バースト）, RE-45 Burst（エネルギー3点バースト）, P2020, Akimbo P2020（二丁フルオート）
 - **6つのトレーニングモード**
   1. 近距離レレレ・トラッキング (`CLOSE STRAFE`)
   2. 中距離トラッキング＆リコイル (`MID TRACKING`)

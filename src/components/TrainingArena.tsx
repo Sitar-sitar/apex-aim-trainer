@@ -15,7 +15,11 @@ import {
 } from 'lucide-react';
 import { formatCompactKey, formatKeyCode } from '../data/keybinds';
 import { ARMOR_LIST, ARMOR_TIERS, MODES } from '../data/modes';
-import { getWeaponOrFallback } from '../data/weapons';
+import {
+  WEAPON_ARCHETYPE_META,
+  WEAPON_ARCHETYPE_ORDER,
+  getWeaponOrFallback,
+} from '../data/weapons';
 import { AimEngine } from '../engine/aimEngine';
 import type {
   AimAssistConfig,
@@ -25,6 +29,7 @@ import type {
   ModeId,
   SessionResult,
   UserSettings,
+  WeaponArchetype,
   WeaponDefinition,
   WeaponId,
 } from '../types/game';
@@ -170,6 +175,9 @@ export const TrainingArena: React.FC<Props> = ({
     },
   });
   const [isLocked, setIsLocked] = useState(false);
+  const [pauseWeaponFilter, setPauseWeaponFilter] = useState<
+    'all' | WeaponArchetype
+  >('all');
 
   const mode = MODES[modeId];
   const activeWeapon = getWeaponOrFallback(weapons, hud.weaponId);
@@ -373,6 +381,7 @@ export const TrainingArena: React.FC<Props> = ({
           dynamicSpreadPx={hud.dynamicSpreadPx}
           hitMarker={hud.hitMarker}
           isShotgun={activeWeapon.hasChoke}
+          isSniper={activeWeapon.archetype === 'sniper'}
           chokeProgress={hud.chokeProgress}
           isAds={hud.isAds}
         />
@@ -878,7 +887,9 @@ export const TrainingArena: React.FC<Props> = ({
         {activeWeapon.hasRampUp && (
           <div className="w-56 rounded-md border border-lime-400/50 bg-[#0b0f18]/90 px-3 py-1.5">
             <div className="flex justify-between text-[10px] font-bold tracking-wider text-lime-300">
-              <span>ENERGY CHARGE</span>
+              <span>
+                {activeWeapon.burstCount > 1 ? 'ENERGY CHARGE' : 'SPIN-UP'}
+              </span>
               <span className="font-mono-num">
                 {Math.round(hud.nemesisCharge * 100)}%
               </span>
@@ -939,22 +950,13 @@ export const TrainingArena: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center justify-end gap-1 text-[10px] font-mono-num text-slate-500 max-w-[270px]">
-            {weapons.slice(0, 5).map((w, i) => (
-              <span
-                key={w.id}
-                className={`rounded px-1.5 py-0.5 ${
-                  w.id === activeWeapon.id
-                    ? 'bg-slate-700/90 text-white font-semibold'
-                    : 'text-slate-500'
-                }`}
-              >
-                [{i + 1}] {w.name.split(' ')[0]}
-              </span>
-            ))}
-            {weapons.length > 5 && (
-              <span className="text-[9px] text-slate-500">+[6-0]</span>
-            )}
+          <div className="mt-2 flex items-center justify-between gap-2 text-[10px] font-mono-num text-slate-500">
+            <span className="rounded bg-slate-800/80 px-1.5 py-0.5 text-slate-300">
+              {WEAPON_ARCHETYPE_META[activeWeapon.archetype].shortLabel}{' '}
+              {Math.max(1, weapons.findIndex((w) => w.id === activeWeapon.id) + 1)}/
+              {weapons.length}
+            </span>
+            <span>[1-0] / ホイール / [ESC] 全{weapons.length}武器</span>
           </div>
         </div>
 
@@ -973,7 +975,7 @@ export const TrainingArena: React.FC<Props> = ({
       {/* Pause Overlay */}
       {!isLocked && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#070a10]/72 backdrop-blur-[3px] p-4">
-          <div className="w-full max-w-2xl rounded-2xl border border-slate-700/80 bg-[#101622]/95 p-6 shadow-2xl">
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-700/80 bg-[#101622]/95 p-6 shadow-2xl max-h-[94vh] overflow-y-auto">
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-widest text-[#00f5d4]">
                 {mode.shortName} · {mode.engagementRange}
@@ -1010,8 +1012,8 @@ export const TrainingArena: React.FC<Props> = ({
 
             <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="rounded-lg border border-slate-800 bg-[#0b0f18] p-3">
-                <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  <span>武器切替 (1〜0)</span>
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <span>武器切替 (全{weapons.length}種)</span>
                   <button
                     type="button"
                     onClick={onOpenWeaponEditor}
@@ -1021,24 +1023,60 @@ export const TrainingArena: React.FC<Props> = ({
                     編集
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 max-h-28 overflow-y-auto pr-0.5">
-                  {weapons.map((w, idx) => (
+                <div className="mb-2 flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setPauseWeaponFilter('all')}
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold transition cursor-pointer ${
+                      pauseWeaponFilter === 'all'
+                        ? 'bg-rose-500/25 text-rose-200 border border-rose-500/50'
+                        : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    ALL
+                  </button>
+                  {WEAPON_ARCHETYPE_ORDER.map((arch) => (
                     <button
-                      key={w.id}
+                      key={arch}
                       type="button"
-                      onClick={() => handleWeaponSelect(w.id)}
-                      className={`rounded px-2 py-1.5 text-left text-xs font-medium truncate transition ${
-                        activeWeapon.id === w.id
-                          ? 'bg-slate-700 text-white border border-slate-500'
-                          : 'bg-slate-900 text-slate-400 hover:bg-slate-800'
+                      onClick={() => setPauseWeaponFilter(arch)}
+                      className={`rounded px-1.5 py-0.5 text-[9px] font-bold transition cursor-pointer ${
+                        pauseWeaponFilter === arch
+                          ? 'bg-[#00f5d4]/20 text-[#00f5d4] border border-[#00f5d4]/50'
+                          : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
                       }`}
                     >
-                      <span className="font-mono-num text-[10px] text-slate-500 mr-1">
-                        {idx < 9 ? idx + 1 : 0}
-                      </span>
-                      {w.name}
+                      {WEAPON_ARCHETYPE_META[arch].shortLabel}
                     </button>
                   ))}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
+                  {weapons
+                    .map((w, idx) => ({ w, idx }))
+                    .filter(
+                      ({ w }) =>
+                        pauseWeaponFilter === 'all' ||
+                        w.archetype === pauseWeaponFilter
+                    )
+                    .map(({ w, idx }) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => handleWeaponSelect(w.id)}
+                        className={`rounded px-2 py-1.5 text-left text-xs font-medium truncate transition cursor-pointer ${
+                          activeWeapon.id === w.id
+                            ? 'bg-slate-700 text-white border border-slate-500'
+                            : 'bg-slate-900 text-slate-400 hover:bg-slate-800'
+                        }`}
+                      >
+                        {idx < 10 && (
+                          <span className="font-mono-num text-[10px] text-slate-500 mr-1">
+                            {idx < 9 ? idx + 1 : 0}
+                          </span>
+                        )}
+                        {w.name}
+                      </button>
+                    ))}
                 </div>
               </div>
 
