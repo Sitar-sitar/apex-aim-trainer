@@ -216,6 +216,9 @@ export interface LiveHudState {
   magSize: number;
   isReloading: boolean;
   reloadProgress: number;
+  isHeatWeapon: boolean;
+  heatLevel: number; // 0..1 for L-STAR thermal meter
+  isOverheated: boolean;
   isAds: boolean;
   isCrouching: boolean;
   movementState: MovementState;

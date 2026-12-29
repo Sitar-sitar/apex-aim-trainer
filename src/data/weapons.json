@@ -643,7 +643,7 @@
       "name": "L-STAR EMG",
       "category": "LMG / エネルギー",
       "inspiredBy": "S31通常湧き復帰: 19 DMG · 22発OH",
-      "description": "S31 Cipherでケアパケから通常武器へ復帰。ダメージ19・オーバーヒートまで22発。初弾直後の強い左跳ねを抜けると素直な縦反動へ収束する高火力エネルギーLMG。",
+      "description": "S31 Cipherでケアパケから通常武器へ復帰（19ダメージ）。リロード不要で射撃を止めると自動冷却、22発撃ち切るとオーバーヒート（レンズ交換）が発生。",
       "archetype": "lmg",
       "spreadPattern": "cone",
       "rpm": 600,

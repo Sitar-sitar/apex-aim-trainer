@@ -319,6 +319,44 @@ export class SoundEngine {
     osc.stop(now + 0.13);
   }
 
+  playOverheat() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const master = this.volume;
+
+    // Thermal steam vent hiss
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(3400, now);
+    bp.frequency.exponentialRampToValueAtTime(750, now + 0.24);
+    bp.Q.setValueAtTime(1.2, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.28 * master, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.25);
+
+    // Descending plasma overheat warning tone
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(860, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.22);
+    oGain.gain.setValueAtTime(0.14 * master, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(oGain);
+    oGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  }
+
   playMantle() {
     const ctx = this.ensureContext();
     if (!ctx || !this.noiseBuffer) return;

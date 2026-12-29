@@ -279,6 +279,9 @@ export class AimEngine {
   private burstQueued = false;
   private nemesisCharge = 0;
   private timeSinceNemesisBurst = 10;
+  private heatLevel = 0;
+  private isOverheated = false;
+  private heatCoolDelay = 0;
   private isMouseDown = false;
   private shotQueued = false;
   private isAds = false;
@@ -629,6 +632,10 @@ export class AimEngine {
     );
   }
 
+  private isHeatWeapon(weapon: WeaponDefinition): boolean {
+    return weapon.id === 'lstar_lmg';
+  }
+
   public setWeapon(weaponId: WeaponId) {
     const next = getWeaponOrFallback(this.weapons, weaponId);
     if (this.weaponId === next.id) return;
@@ -640,6 +647,9 @@ export class AimEngine {
     this.burstRemaining = 0;
     this.burstQueued = false;
     this.nemesisCharge = 0;
+    this.heatLevel = 0;
+    this.isOverheated = false;
+    this.heatCoolDelay = 0;
     this.recoilShotIndex = 0;
     this.chokeProgress = 0;
     this.buildViewmodel(next);
@@ -688,6 +698,9 @@ export class AimEngine {
     this.burstRemaining = 0;
     this.burstQueued = false;
     this.nemesisCharge = 0;
+    this.heatLevel = 0;
+    this.isOverheated = false;
+    this.heatCoolDelay = 0;
     this.recoilShotIndex = 0;
     this.playerPos.copy(this.getSpawnPos());
     this.playerVel.set(0, 0, 0);
@@ -1151,35 +1164,55 @@ export class AimEngine {
     const isAkimbo = this.isAkimboWeapon(weapon);
 
     if (weapon.id === 'bocek_marksman') {
-      // Sleek Compound Bow viewmodel (riser, upper/lower limbs, sight pin, string)
+      // Sleek Compound Bow viewmodel with slim limbs, cam wheels, and hollow sight ring
       const riser = new THREE.Mesh(
-        new THREE.BoxGeometry(0.032, 0.24, 0.045),
+        new THREE.BoxGeometry(0.02, 0.16, 0.03),
         bodyMat
       );
       const upperLimb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.022, 0.22, 0.028),
+        new THREE.BoxGeometry(0.014, 0.14, 0.022),
         barrelMat
       );
-      upperLimb.position.set(0, 0.19, 0.04);
-      upperLimb.rotation.x = 0.38;
+      upperLimb.position.set(0, 0.13, 0.035);
+      upperLimb.rotation.x = 0.42;
       const lowerLimb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.022, 0.22, 0.028),
+        new THREE.BoxGeometry(0.014, 0.14, 0.022),
         barrelMat
       );
-      lowerLimb.position.set(0, -0.19, 0.04);
-      lowerLimb.rotation.x = -0.38;
+      lowerLimb.position.set(0, -0.13, 0.035);
+      lowerLimb.rotation.x = -0.42;
+      const upperCam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.018, 0.018, 0.012, 12),
+        accentMat
+      );
+      upperCam.rotation.z = Math.PI / 2;
+      upperCam.position.set(0, 0.19, 0.065);
+      const lowerCam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.018, 0.018, 0.012, 12),
+        accentMat
+      );
+      lowerCam.rotation.z = Math.PI / 2;
+      lowerCam.position.set(0, -0.19, 0.065);
       const arrow = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.005, 0.005, 0.48, 8),
+        new THREE.CylinderGeometry(0.0035, 0.0035, 0.42, 8),
         accentMat
       );
       arrow.rotation.x = Math.PI / 2;
-      arrow.position.set(-0.022, 0.02, -0.14);
+      arrow.position.set(-0.016, -0.01, -0.15);
       const sightRing = new THREE.Mesh(
-        new THREE.BoxGeometry(0.028, 0.028, 0.018),
+        new THREE.TorusGeometry(0.016, 0.0022, 8, 20),
         accentMat
       );
-      sightRing.position.set(-0.028, 0.065, -0.02);
-      this.viewmodelGroup.add(riser, upperLimb, lowerLimb, arrow, sightRing);
+      sightRing.position.set(-0.018, 0.025, -0.02);
+      this.viewmodelGroup.add(
+        riser,
+        upperLimb,
+        lowerLimb,
+        upperCam,
+        lowerCam,
+        arrow,
+        sightRing
+      );
     } else if (weapon.archetype === 'smg') {
       const receiver = new THREE.Mesh(
         new THREE.BoxGeometry(0.068, 0.085, 0.38),
@@ -2688,6 +2721,7 @@ export class AimEngine {
 
   private startReload() {
     const weapon = this.getActiveWeapon();
+    if (this.isHeatWeapon(weapon)) return;
     if (this.isReloading || this.ammo >= weapon.magSize) return;
     this.isReloading = true;
     this.reloadTimer = weapon.reloadSec;
@@ -2704,13 +2738,23 @@ export class AimEngine {
 
   private fireShot(isFinalBurstRound = false) {
     const weapon = this.getActiveWeapon();
-    if (this.isReloading) return;
-    if (this.ammo <= 0) {
+    const isHeat = this.isHeatWeapon(weapon);
+    if (this.isReloading || this.isOverheated) return;
+    if (!isHeat && this.ammo <= 0) {
       this.startReload();
       return;
     }
 
-    this.ammo--;
+    if (isHeat) {
+      this.heatLevel = Math.min(1, this.heatLevel + 1 / Math.max(1, weapon.magSize));
+      this.heatCoolDelay = 0.3;
+      this.ammo =
+        this.heatLevel >= 0.999
+          ? 0
+          : Math.max(1, Math.round((1 - this.heatLevel) * weapon.magSize));
+    } else {
+      this.ammo--;
+    }
     if (weapon.burstCount > 1 && isFinalBurstRound) {
       if (weapon.hasRampUp) {
         this.nemesisCharge = Math.min(1, this.nemesisCharge + 0.165);
@@ -3024,7 +3068,25 @@ export class AimEngine {
       this.chokeProgress = 0;
     }
 
-    if (this.ammo === 0) {
+    if (isHeat) {
+      if (this.heatLevel >= 0.999 || this.ammo <= 0) {
+        this.heatLevel = 1;
+        this.ammo = 0;
+        this.isOverheated = true;
+        this.isReloading = true;
+        this.reloadTimer = weapon.reloadSec;
+        this.burstRemaining = 0;
+        this.burstQueued = false;
+        this.recoilShotIndex = 0;
+        this.sound.playOverheat();
+        this.showBanner('OVERHEAT! レンズ交換中', 'kill');
+        for (const t of this.targets) {
+          if (t.firstHitTimeMs !== null) {
+            t.reloadedDuringKill = true;
+          }
+        }
+      }
+    } else if (this.ammo === 0) {
       this.burstRemaining = 0;
       this.startReload();
     }
@@ -3906,7 +3968,34 @@ export class AimEngine {
       );
     }
 
-    if (this.isReloading) {
+    if (this.isHeatWeapon(weapon)) {
+      if (this.isOverheated) {
+        this.reloadTimer -= dt;
+        this.heatLevel = Math.max(
+          0,
+          this.reloadTimer / Math.max(0.1, weapon.reloadSec)
+        );
+        if (this.reloadTimer <= 0) {
+          this.isOverheated = false;
+          this.isReloading = false;
+          this.reloadTimer = 0;
+          this.heatLevel = 0;
+          this.ammo = weapon.magSize;
+          this.recoilShotIndex = 0;
+        }
+      } else if (this.heatCoolDelay > 0) {
+        this.heatCoolDelay = Math.max(0, this.heatCoolDelay - dt);
+      } else if (this.heatLevel > 0) {
+        this.heatLevel = Math.max(0, this.heatLevel - dt / 1.15);
+        this.ammo =
+          this.heatLevel <= 0.001
+            ? weapon.magSize
+            : Math.min(
+                weapon.magSize,
+                Math.max(1, Math.round((1 - this.heatLevel) * weapon.magSize))
+              );
+      }
+    } else if (this.isReloading) {
       this.reloadTimer -= dt;
       if (this.reloadTimer <= 0) {
         this.isReloading = false;
@@ -4570,26 +4659,40 @@ export class AimEngine {
 
     const activeWeapon = this.getActiveWeapon();
     const isAkimbo = this.isAkimboWeapon(activeWeapon);
-    const hipPos = new THREE.Vector3(
-      (isAkimbo ? 0.22 : 0.24) - this.crouchBlend * 0.03,
-      -0.22 - this.crouchBlend * 0.025,
-      -0.46
-    );
-    const adsPos = isAkimbo
-      ? new THREE.Vector3(0.22, -0.18, -0.4)
-      : new THREE.Vector3(0.0, -0.145, -0.34);
+    const isBocek = activeWeapon.id === 'bocek_marksman';
+    const isSniper = activeWeapon.archetype === 'sniper';
+    const hipPos = isBocek
+      ? new THREE.Vector3(
+          0.28 - this.crouchBlend * 0.02,
+          -0.23 - this.crouchBlend * 0.02,
+          -0.48
+        )
+      : new THREE.Vector3(
+          (isAkimbo ? 0.22 : 0.24) - this.crouchBlend * 0.03,
+          -0.22 - this.crouchBlend * 0.025,
+          -0.46
+        );
+    const adsPos = isBocek
+      ? new THREE.Vector3(0.18, -0.2, -0.46 + this.chokeProgress * 0.03)
+      : isAkimbo
+        ? new THREE.Vector3(0.22, -0.18, -0.4)
+        : isSniper
+          ? new THREE.Vector3(0.0, -0.165, -0.34)
+          : new THREE.Vector3(0.0, -0.145, -0.34);
     const climbHide = this.isWallClimbing ? 0.16 : this.isMantling ? 0.12 : 0;
     const vmPos = hipPos.lerp(adsPos, this.adsBlend);
     vmPos.x += sx;
     vmPos.y += sy - (this.isReloading ? 0.14 : 0) - climbHide;
     vmPos.z += this.vmRecoilZ;
     this.viewmodelGroup.position.copy(vmPos);
+    const bocekCantZ = isBocek ? -(0.24 - this.adsBlend * 0.08) : 0;
     this.viewmodelGroup.rotation.set(
       this.vmRecoilPitch -
         (this.isReloading ? 0.55 : 0) -
         (this.isWallClimbing ? 0.42 : this.isMantling ? 0.28 : 0),
       0,
-      (this.isReloading ? 0.45 : 0) +
+      bocekCantZ +
+        (this.isReloading ? 0.45 : 0) +
         (1 - this.adsBlend) * this.crouchBlend * (this.isSliding ? 0.24 : 0.14)
     );
 
@@ -4733,6 +4836,9 @@ export class AimEngine {
       reloadProgress: this.isReloading
         ? 1 - Math.max(0, this.reloadTimer / weapon.reloadSec)
         : 0,
+      isHeatWeapon: this.isHeatWeapon(weapon),
+      heatLevel: this.heatLevel,
+      isOverheated: this.isOverheated,
       isAds: this.isAds,
       isCrouching: crouching,
       movementState: this.movementState,

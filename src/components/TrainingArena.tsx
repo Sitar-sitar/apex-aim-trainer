@@ -65,6 +65,9 @@ const INITIAL_HUD: LiveHudState = {
   magSize: 27,
   isReloading: false,
   reloadProgress: 0,
+  isHeatWeapon: false,
+  heatLevel: 0,
+  isOverheated: false,
   isAds: false,
   isCrouching: false,
   movementState: 'stand',
@@ -162,6 +165,7 @@ export const TrainingArena: React.FC<Props> = ({
     weaponId: initialWeapon.id,
     ammo: initialWeapon.magSize,
     magSize: initialWeapon.magSize,
+    isHeatWeapon: initialWeapon.id === 'lstar_lmg',
     timeRemaining: MODES[modeId].durationSec,
     playerCombat: {
       ...INITIAL_HUD.playerCombat,
@@ -903,7 +907,58 @@ export const TrainingArena: React.FC<Props> = ({
           </div>
         )}
 
-        {hud.isReloading && (
+        {hud.isHeatWeapon && (
+          <div
+            className={`w-56 rounded-md border bg-[#0b0f18]/90 px-3 py-1.5 backdrop-blur-sm ${
+              hud.isOverheated
+                ? 'border-rose-500/80 shadow-[0_0_12px_rgba(244,63,94,0.35)]'
+                : hud.heatLevel >= 0.8
+                  ? 'border-orange-400/75'
+                  : hud.heatLevel >= 0.55
+                    ? 'border-amber-400/60'
+                    : 'border-cyan-400/45'
+            }`}
+          >
+            <div
+              className={`flex justify-between text-[10px] font-bold tracking-wider ${
+                hud.isOverheated
+                  ? 'text-rose-300 animate-pulse'
+                  : hud.heatLevel >= 0.8
+                    ? 'text-orange-300'
+                    : hud.heatLevel >= 0.55
+                      ? 'text-amber-300'
+                      : 'text-cyan-300'
+              }`}
+            >
+              <span>
+                {hud.isOverheated
+                  ? 'OVERHEATED · レンズ交換中'
+                  : hud.heatLevel >= 0.8
+                    ? 'HEAT · 過熱注意'
+                    : 'THERMAL HEAT'}
+              </span>
+              <span className="font-mono-num">
+                {Math.round(hud.heatLevel * 100)}%
+              </span>
+            </div>
+            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className={`h-full transition-all duration-75 ${
+                  hud.isOverheated
+                    ? 'bg-gradient-to-r from-orange-500 to-rose-500 animate-pulse'
+                    : hud.heatLevel >= 0.8
+                      ? 'bg-gradient-to-r from-amber-400 to-rose-500'
+                      : hud.heatLevel >= 0.55
+                        ? 'bg-amber-400'
+                        : 'bg-gradient-to-r from-cyan-400 to-sky-400'
+                }`}
+                style={{ width: `${Math.round(hud.heatLevel * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {hud.isReloading && !hud.isHeatWeapon && (
           <div className="w-56 rounded-md border border-amber-400/50 bg-[#0b0f18]/90 px-3 py-1.5">
             <div className="flex justify-between text-[10px] font-bold tracking-wider text-amber-300">
               <span>RELOADING</span>
@@ -928,25 +983,35 @@ export const TrainingArena: React.FC<Props> = ({
                 {activeWeapon.name}
               </div>
               <div className="text-[10px] text-slate-400">
-                {activeWeapon.burstCount > 1
-                  ? `${activeWeapon.burstCount}点バースト`
-                  : activeWeapon.category}{' '}
+                {hud.isHeatWeapon
+                  ? 'オーバーヒート式・自動冷却'
+                  : activeWeapon.burstCount > 1
+                    ? `${activeWeapon.burstCount}点バースト`
+                    : activeWeapon.category}{' '}
                 · {hud.isAds ? 'ADS' : 'HIP'}
               </div>
             </div>
             <div className="font-mono-num text-right">
-              <span
-                className={`text-3xl font-bold ${
-                  hud.ammo <= Math.ceil(hud.magSize * 0.25)
-                    ? 'text-rose-400'
-                    : 'text-white'
-                }`}
-              >
-                {hud.ammo}
-              </span>
-              <span className="ml-1 text-sm text-slate-500">
-                / {hud.magSize}
-              </span>
+              {hud.isHeatWeapon && hud.isOverheated ? (
+                <span className="font-display text-lg font-bold tracking-wider text-rose-400 animate-pulse">
+                  OVERHEAT
+                </span>
+              ) : (
+                <>
+                  <span
+                    className={`text-3xl font-bold ${
+                      hud.ammo <= Math.ceil(hud.magSize * 0.25)
+                        ? 'text-rose-400'
+                        : 'text-white'
+                    }`}
+                  >
+                    {hud.ammo}
+                  </span>
+                  <span className="ml-1 text-sm text-slate-500">
+                    / {hud.magSize}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
