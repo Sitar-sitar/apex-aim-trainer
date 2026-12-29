@@ -5,6 +5,7 @@ import {
   Crosshair,
   ExternalLink,
   Flame,
+  History,
   Keyboard,
   Lock,
   LogIn,
@@ -19,11 +20,13 @@ import {
 } from 'lucide-react';
 import { AimAssistAdminModal } from './components/AimAssistAdminModal';
 import { AnalyticsModal } from './components/AnalyticsModal';
+import { ChangelogPage } from './components/ChangelogPage';
 import { RecoilPatternPreview } from './components/RecoilPatternPreview';
 import { ResultsScreen } from './components/ResultsScreen';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
 import { TrainingArena } from './components/TrainingArena';
 import { WeaponEditorModal } from './components/WeaponEditorModal';
+import { LATEST_APP_VERSION } from './data/changelog';
 import {
   ARMOR_LIST,
   DEFAULT_SETTINGS,
@@ -97,10 +100,57 @@ function loadInitialAimAssistVisible(): boolean {
   }
 }
 
-type Screen = 'lobby' | 'training' | 'results';
+type Screen = 'lobby' | 'training' | 'results' | 'changelog';
+
+function getInitialScreen(): Screen {
+  try {
+    if (window.location.pathname === '/changelog') {
+      return 'changelog';
+    }
+  } catch {
+    // Ignore non-browser environments
+  }
+  return 'lobby';
+}
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>('lobby');
+  const [screen, setScreen] = useState<Screen>(getInitialScreen);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (window.location.pathname === '/changelog') {
+        setScreen('changelog');
+      } else {
+        setScreen((prev) => (prev === 'changelog' ? 'lobby' : prev));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const openChangelog = () => {
+    setScreen('changelog');
+    try {
+      if (window.location.pathname !== '/changelog') {
+        window.history.pushState({}, '', '/changelog');
+      }
+    } catch {
+      // Ignore history API restrictions
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const closeChangelogToLobby = () => {
+    setScreen('lobby');
+    try {
+      if (window.location.pathname === '/changelog') {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {
+      // Ignore history API restrictions
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   const [selectedMode, setSelectedMode] = useState<ModeId>('close_strafe');
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponId>('r99_smg');
   const [weaponCategoryFilter, setWeaponCategoryFilter] = useState<
@@ -443,6 +493,8 @@ export default function App() {
           onRetry={handleStartTraining}
           onBackToLobby={() => setScreen('lobby')}
         />
+      ) : screen === 'changelog' ? (
+        <ChangelogPage onBackToLobby={closeChangelogToLobby} />
       ) : (
         <div className="min-h-screen bg-[#0b0e14] text-slate-100">
           <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(244,63,94,0.12),transparent_48%),radial-gradient(ellipse_at_bottom_left,rgba(0,245,212,0.08),transparent_45%)]" />
@@ -470,6 +522,19 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2 sm:gap-2.5">
+                <button
+                  type="button"
+                  onClick={openChangelog}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/90 bg-slate-900/90 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-[#00f5d4]/60 hover:bg-slate-800 transition cursor-pointer"
+                  title="更新履歴・パッチノートを見る"
+                >
+                  <History className="h-3.5 w-3.5 text-amber-300" />
+                  <span className="hidden sm:inline">更新履歴</span>
+                  <span className="hidden lg:inline rounded bg-slate-800 px-1.5 py-0.2 font-mono-num text-[10px] text-[#00f5d4]">
+                    {LATEST_APP_VERSION}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => openSettingsAt('general')}
