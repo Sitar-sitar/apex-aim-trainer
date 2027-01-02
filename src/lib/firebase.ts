@@ -55,9 +55,15 @@ export async function initFirebase(): Promise<boolean> {
   initPromise = (async () => {
     try {
       const resp = await fetch('/api/firebase-config', { cache: 'no-store' });
-      if (!resp.ok) return false;
+      if (!resp.ok) {
+        initPromise = null;
+        return false;
+      }
       const cfg = (await resp.json()) as FirebaseClientConfig;
-      if (!cfg?.apiKey || !cfg?.projectId) return false;
+      if (!cfg?.apiKey || !cfg?.projectId) {
+        initPromise = null;
+        return false;
+      }
 
       appInstance = initializeApp(cfg);
       authInstance = getAuth(appInstance);
@@ -66,6 +72,7 @@ export async function initFirebase(): Promise<boolean> {
         : getFirestore(appInstance);
       return true;
     } catch {
+      initPromise = null;
       return false;
     }
   })();
@@ -110,6 +117,54 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export class FirestoreOperationError extends Error {
+  public readonly info: FirestoreErrorInfo;
+  public readonly userMessage: string;
+
+  constructor(info: FirestoreErrorInfo, userMessage: string) {
+    super(userMessage);
+    this.name = 'FirestoreOperationError';
+    this.info = info;
+    this.userMessage = userMessage;
+  }
+}
+
+function toUserFriendlyFirestoreMessage(
+  error: unknown,
+  operationType: OperationType
+): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  if (code === 'permission-denied') {
+    return 'クラウドへのアクセス権限エラーが発生しました。再ログインしてお試しください。';
+  }
+  if (code === 'unavailable' || code === 'deadline-exceeded') {
+    return 'クラウドサーバーに接続できませんでした。ネットワーク接続を確認して再試行してください。';
+  }
+  if (code === 'resource-exhausted') {
+    return 'クラウド利用上限に達しました。しばらく時間を置いて再試行してください。';
+  }
+  if (operationType === OperationType.DELETE) {
+    return 'クラウド上のデータ削除に失敗しました。';
+  }
+  return 'クラウドへの保存に失敗しました。時間をおいて再度お試しください。';
+}
+
+export function getUserFriendlyErrorMessage(
+  error: unknown,
+  fallback: string
+): string {
+  if (error instanceof FirestoreOperationError) {
+    return error.userMessage;
+  }
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -134,7 +189,10 @@ export function handleFirestoreError(
     },
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  throw new FirestoreOperationError(
+    errInfo,
+    toUserFriendlyFirestoreMessage(error, operationType)
+  );
 }
 
 export function getStandaloneUrl(): string {
@@ -436,6 +494,16 @@ export async function deleteUserWeapon(
   }
 }
 
+const VALID_MODE_IDS = new Set([
+  'close_strafe',
+  'mid_tracking',
+  'flick_switch',
+  'aerial_arc',
+  'firing_range',
+  'movement_gym',
+]);
+const VALID_ARMOR_TIERS = new Set(['white', 'blue', 'purple', 'red']);
+
 export function subscribeUserSessions(
   uid: string,
   onData: (sessions: StoredTrainingSession[]) => void,
@@ -448,32 +516,38 @@ export function subscribeUserSessions(
     q,
     (snap) => {
       const items: StoredTrainingSession[] = snap.docs.map((d) => {
-        const data = d.data();
+        const data = d.data({ serverTimestamps: 'estimate' });
         const ts = data.createdAt as Timestamp | null | undefined;
         const createdAtMs =
           ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
+        const modeId = VALID_MODE_IDS.has(data.modeId)
+          ? data.modeId
+          : 'close_strafe';
+        const armorTier = VALID_ARMOR_TIERS.has(data.armorTier)
+          ? data.armorTier
+          : 'purple';
         return {
           id: d.id,
           ownerId: String(data.ownerId ?? uid),
-          modeId: data.modeId,
+          modeId,
           weaponId: String(data.weaponId ?? 'r99_smg'),
-          armorTier: data.armorTier,
+          armorTier,
           recoilEnabled: Boolean(data.recoilEnabled),
           recoilSmoothingEnabled: Boolean(data.recoilSmoothingEnabled),
-          score: Number(data.score ?? 0),
-          accuracy: Number(data.accuracy ?? 0),
-          headshotRate: Number(data.headshotRate ?? 0),
-          dps: Number(data.dps ?? 0),
-          avgTtkMs: Number(data.avgTtkMs ?? 0),
-          kills: Number(data.kills ?? 0),
-          oneClips: Number(data.oneClips ?? 0),
-          oneClipRate: Number(data.oneClipRate ?? 0),
-          shotsFired: Number(data.shotsFired ?? 0),
-          shotsHit: Number(data.shotsHit ?? 0),
-          headshots: Number(data.headshots ?? 0),
-          totalDamage: Number(data.totalDamage ?? 0),
-          durationSec: Number(data.durationSec ?? 60),
-          smoothingActivePct: Number(data.smoothingActivePct ?? 0),
+          score: Number(data.score ?? 0) || 0,
+          accuracy: Number(data.accuracy ?? 0) || 0,
+          headshotRate: Number(data.headshotRate ?? 0) || 0,
+          dps: Number(data.dps ?? 0) || 0,
+          avgTtkMs: Number(data.avgTtkMs ?? 0) || 0,
+          kills: Number(data.kills ?? 0) || 0,
+          oneClips: Number(data.oneClips ?? 0) || 0,
+          oneClipRate: Number(data.oneClipRate ?? 0) || 0,
+          shotsFired: Number(data.shotsFired ?? 0) || 0,
+          shotsHit: Number(data.shotsHit ?? 0) || 0,
+          headshots: Number(data.headshots ?? 0) || 0,
+          totalDamage: Number(data.totalDamage ?? 0) || 0,
+          durationSec: Number(data.durationSec ?? 60) || 60,
+          smoothingActivePct: Number(data.smoothingActivePct ?? 0) || 0,
           createdAtMs,
         };
       });

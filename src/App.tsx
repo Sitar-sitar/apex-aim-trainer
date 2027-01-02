@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BarChart3,
@@ -21,6 +21,7 @@ import {
 import { AimAssistAdminModal } from './components/AimAssistAdminModal';
 import { AnalyticsModal } from './components/AnalyticsModal';
 import { ChangelogPage } from './components/ChangelogPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { RecoilPatternPreview } from './components/RecoilPatternPreview';
 import { ResultsScreen } from './components/ResultsScreen';
 import { SettingsModal, type SettingsTab } from './components/SettingsModal';
@@ -29,7 +30,6 @@ import { WeaponEditorModal } from './components/WeaponEditorModal';
 import { LATEST_APP_VERSION } from './data/changelog';
 import {
   ARMOR_LIST,
-  DEFAULT_SETTINGS,
   MODE_LIST,
   MODES,
 } from './data/modes';
@@ -47,6 +47,7 @@ import {
   deleteUserWeapon,
   getCurrentUser,
   getStandaloneUrl,
+  getUserFriendlyErrorMessage,
   initFirebase,
   isEmbeddedIframe,
   saveTrainingSession,
@@ -59,6 +60,16 @@ import {
   subscribeUserSettings,
   subscribeUserWeapons,
 } from './lib/firebase';
+import {
+  loadLocalAimAssist,
+  loadLocalAimAssistVisible,
+  loadLocalSettings,
+  loadLocalWeapons,
+  saveLocalAimAssist,
+  saveLocalAimAssistVisible,
+  saveLocalCustomWeapons,
+  saveLocalSettings,
+} from './lib/storage';
 import type {
   AimAssistConfig,
   ArmorTier,
@@ -71,34 +82,6 @@ import type {
   WeaponDefinition,
   WeaponId,
 } from './types/game';
-
-const AIM_ASSIST_STORAGE_KEY = 'apex_aim_lab_aim_assist_v1';
-const AIM_ASSIST_VISIBLE_STORAGE_KEY = 'apex_aim_lab_aim_assist_visible_v1';
-
-function loadInitialAimAssist(): AimAssistConfig {
-  try {
-    const raw = window.localStorage.getItem(AIM_ASSIST_STORAGE_KEY);
-    if (!raw) return { enabled: false, strength: 0.3 };
-    const parsed = JSON.parse(raw) as Partial<AimAssistConfig>;
-    const strength =
-      typeof parsed.strength === 'number' && Number.isFinite(parsed.strength)
-        ? Math.max(0.1, Math.min(1.0, Math.round(parsed.strength * 20) / 20))
-        : 0.3;
-    return { enabled: Boolean(parsed.enabled), strength };
-  } catch {
-    return { enabled: false, strength: 0.3 };
-  }
-}
-
-function loadInitialAimAssistVisible(): boolean {
-  try {
-    const raw = window.localStorage.getItem(AIM_ASSIST_VISIBLE_STORAGE_KEY);
-    if (raw === null) return true;
-    return raw !== 'false';
-  } catch {
-    return true;
-  }
-}
 
 type Screen = 'lobby' | 'training' | 'results' | 'changelog';
 
@@ -158,31 +141,24 @@ export default function App() {
   >('all');
   const [armorTier, setArmorTier] = useState<ArmorTier>('purple');
   const [dummyFireMode, setDummyFireMode] = useState<DummyFireMode>('normal');
-  const [aimAssist, setAimAssist] = useState<AimAssistConfig>(loadInitialAimAssist);
+  const [aimAssist, setAimAssist] = useState<AimAssistConfig>(loadLocalAimAssist);
   const [aimAssistVisible, setAimAssistVisible] = useState<boolean>(
-    loadInitialAimAssistVisible
+    loadLocalAimAssistVisible
   );
   const [aimAssistAdminOpen, setAimAssistAdminOpen] = useState(false);
-  const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<UserSettings>(loadLocalSettings);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(AIM_ASSIST_STORAGE_KEY, JSON.stringify(aimAssist));
-    } catch {
-      // Ignore storage quota/access errors
-    }
+    saveLocalAimAssist(aimAssist);
   }, [aimAssist]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        AIM_ASSIST_VISIBLE_STORAGE_KEY,
-        String(aimAssistVisible)
-      );
-    } catch {
-      // Ignore storage quota/access errors
-    }
+    saveLocalAimAssistVisible(aimAssistVisible);
   }, [aimAssistVisible]);
+
+  useEffect(() => {
+    saveLocalSettings(settings);
+  }, [settings]);
 
   const handleConfirmAimAssistVisibility = (nextVisible: boolean) => {
     setAimAssistVisible(nextVisible);
@@ -195,9 +171,13 @@ export default function App() {
     () => (aimAssistVisible ? aimAssist : { ...aimAssist, enabled: false }),
     [aimAssist, aimAssistVisible]
   );
-  const [weapons, setWeapons] = useState<WeaponDefinition[]>(DEFAULT_WEAPON_LIST);
+  const [weapons, setWeapons] = useState<WeaponDefinition[]>(loadLocalWeapons);
   const [lastResult, setLastResult] = useState<SessionResult | null>(null);
   const [arenaKey, setArenaKey] = useState(1);
+
+  useEffect(() => {
+    saveLocalCustomWeapons(weapons);
+  }, [weapons]);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] =
@@ -238,7 +218,7 @@ export default function App() {
 
         if (!nextUser) {
           setSessions([]);
-          setWeapons(DEFAULT_WEAPON_LIST);
+          setWeapons(loadLocalWeapons());
           return;
         }
 
@@ -321,10 +301,7 @@ export default function App() {
     } catch (err) {
       return {
         ok: false,
-        message:
-          err instanceof Error
-            ? `保存エラー: ${err.message}`
-            : '設定の保存に失敗しました。',
+        message: getUserFriendlyErrorMessage(err, '設定の保存に失敗しました。'),
       };
     }
   };
@@ -359,10 +336,7 @@ export default function App() {
     } catch (err) {
       return {
         ok: false,
-        message:
-          err instanceof Error
-            ? `保存エラー: ${err.message}`
-            : '武器の保存に失敗しました。',
+        message: getUserFriendlyErrorMessage(err, '武器の保存に失敗しました。'),
       };
     }
   };
@@ -387,10 +361,10 @@ export default function App() {
       } catch (err) {
         return {
           ok: false,
-          message:
-            err instanceof Error
-              ? `削除エラー: ${err.message}`
-              : 'クラウド上の削除に失敗しました。',
+          message: getUserFriendlyErrorMessage(
+            err,
+            'クラウド上の削除に失敗しました。'
+          ),
         };
       }
     }
@@ -418,10 +392,7 @@ export default function App() {
     } catch (err) {
       return {
         ok: false,
-        message:
-          err instanceof Error
-            ? `保存エラー: ${err.message}`
-            : '記録の保存に失敗しました。',
+        message: getUserFriendlyErrorMessage(err, '記録の保存に失敗しました。'),
       };
     }
   };
@@ -458,30 +429,32 @@ export default function App() {
   return (
     <>
       {screen === 'training' ? (
-        <TrainingArena
-          key={`${selectedMode}-${arenaKey}`}
-          modeId={selectedMode}
-          weapons={weapons}
-          initialWeaponId={currentWeapon.id}
-          armorTier={armorTier}
-          dummyFireMode={dummyFireMode}
-          aimAssist={effectiveAimAssist}
-          aimAssistVisible={aimAssistVisible}
-          settings={settings}
-          onChangeArmor={setArmorTier}
-          onChangeDummyFireMode={setDummyFireMode}
-          onChangeAimAssist={setAimAssist}
-          onOpenAimAssistAdmin={() => setAimAssistAdminOpen(true)}
-          onChangeWeapon={setSelectedWeapon}
-          onOpenSettings={() => openSettingsAt('general')}
-          onOpenKeybinds={() => openSettingsAt('keybinds')}
-          onOpenWeaponEditor={() => setWeaponEditorOpen(true)}
-          onSessionComplete={(res) => {
-            setLastResult(res);
-            setScreen('results');
-          }}
-          onExitToLobby={() => setScreen('lobby')}
-        />
+        <ErrorBoundary scope="arena" onReturnToLobby={() => setScreen('lobby')}>
+          <TrainingArena
+            key={`${selectedMode}-${arenaKey}`}
+            modeId={selectedMode}
+            weapons={weapons}
+            initialWeaponId={currentWeapon.id}
+            armorTier={armorTier}
+            dummyFireMode={dummyFireMode}
+            aimAssist={effectiveAimAssist}
+            aimAssistVisible={aimAssistVisible}
+            settings={settings}
+            onChangeArmor={setArmorTier}
+            onChangeDummyFireMode={setDummyFireMode}
+            onChangeAimAssist={setAimAssist}
+            onOpenAimAssistAdmin={() => setAimAssistAdminOpen(true)}
+            onChangeWeapon={setSelectedWeapon}
+            onOpenSettings={() => openSettingsAt('general')}
+            onOpenKeybinds={() => openSettingsAt('keybinds')}
+            onOpenWeaponEditor={() => setWeaponEditorOpen(true)}
+            onSessionComplete={(res) => {
+              setLastResult(res);
+              setScreen('results');
+            }}
+            onExitToLobby={() => setScreen('lobby')}
+          />
+        </ErrorBoundary>
       ) : screen === 'results' && lastResult ? (
         <ResultsScreen
           result={lastResult}

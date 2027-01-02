@@ -57,6 +57,40 @@ export const CHANGELOG_CATEGORY_ORDER: ChangelogCategory[] = [
  */
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v1.14.0',
+    date: '2027-01-02',
+    title: '安定性向上リファクタリング（メモリリーク解消・物理FPS非依存化・ローカル設定保持）',
+    summary:
+      '長時間プレイや繰り返しリトライ時のWebGL/Web Audioリソースリークを根絶し、フレームレート差による連射速度ブレやフォーカス喪失時の入力固着、未ログイン時の設定消失を改善しました。',
+    categories: ['fix', 'ui', 'weapon', 'movement'],
+    items: [
+      {
+        category: 'fix',
+        text: '3Dビューモデル切替・ターゲット再生成・終了時のGPUジオメトリ／マテリアル破棄と、トレーサー・弾痕・敵弾のオブジェクトプール化により長時間プレイ時のVRAMリークを解消。',
+      },
+      {
+        category: 'fix',
+        text: 'Web Audioの共有コンテキスト化・DynamicsCompressor（音割れ防止リミッター）・同時発音数制限・終了ノード自動切断を導入し、AudioContext枯渇による無音化を防止。',
+      },
+      {
+        category: 'weapon',
+        text: 'フルオート／バースト射撃にフレーム端数補償を導入し、60Hz〜240Hzのいずれのモニター環境でも武器の理論RPM・DPSが一致するように安定化。',
+      },
+      {
+        category: 'movement',
+        text: 'リスタート時の状態リセット漏れ（ADS・チョーク・リコイルスムージング・弾痕等）を修正し、ウィンドウフォーカス喪失・タブ切替時のキー入力固着を防止。',
+      },
+      {
+        category: 'ui',
+        text: '未ログイン状態でも感度・キーコンフィグ・カスタム武器がブラウザに自動保存されるように改善し、一時停止中の不要な3D描画・HUD更新を停止して省電力化。',
+      },
+      {
+        category: 'fix',
+        text: 'アプリ全体および3DアリーナにErrorBoundary・WebGLコンテキストロスト復旧画面を追加し、Cloud Run環境でのプロキシIPレート制限と非同期認証に対応。',
+      },
+    ],
+  },
+  {
     version: 'v1.13.0',
     date: '2026-12-29',
     title: '更新履歴ページの新設と更新ルールの整備',

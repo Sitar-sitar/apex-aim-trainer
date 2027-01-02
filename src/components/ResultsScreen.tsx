@@ -66,9 +66,9 @@ export const ResultsScreen: React.FC<Props> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showBrowserLink, setShowBrowserLink] = useState(false);
 
-  const mode = MODES[result.modeId];
+  const mode = MODES[result.modeId] ?? MODES.close_strafe;
   const weapon = getWeaponOrFallback(weapons, result.weaponId);
-  const armor = ARMOR_TIERS[result.armorTier];
+  const armor = ARMOR_TIERS[result.armorTier] ?? ARMOR_TIERS.purple;
   const rank = getRank(result);
   const isNewBest =
     bestScoreForMode !== null && result.score > bestScoreForMode;

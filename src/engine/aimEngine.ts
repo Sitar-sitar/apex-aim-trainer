@@ -24,6 +24,21 @@ import type {
   WeaponDefinition,
   WeaponId,
 } from '../types/game';
+import { disposeObject3D } from './core/disposal';
+import { damp, wrapAngleRad } from './core/math';
+import { advanceFireCooldown } from './core/weaponTiming';
+import { buildArenaScene, type WorldBox } from './scene/arenaBuilder';
+import { EffectsPool } from './scene/effectsPool';
+import {
+  TargetAssetPool,
+  type TargetBehavior,
+  type TargetEntity,
+} from './scene/targetFactory';
+import {
+  buildWeaponViewmodel,
+  isAkimboWeapon,
+  isHeatWeapon,
+} from './scene/viewmodelBuilder';
 import { SoundEngine } from './soundEngine';
 
 const DEG2RAD = Math.PI / 180;
@@ -77,99 +92,12 @@ const APEX_WALL_CLIMB_SPEED_MIN = 0.75;
 const APEX_WALL_CLIMB_STRAFE_SPEED = 1.45;
 const APEX_WALL_CLIMB_STEP_INTERVAL = 0.24;
 
-interface WorldBox {
-  id: string;
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-  topY: number;
-  climbable: boolean;
-  wallBounceable: boolean;
-}
-
-type TargetBehavior =
-  | 'close_strafe'
-  | 'mid_tracking'
-  | 'flick_switch'
-  | 'aerial_arc'
-  | 'combat_shooter'
-  | 'static';
-
-interface TargetEntity {
-  id: number;
-  behavior: TargetBehavior;
-  group: THREE.Group;
-  bodyRoot: THREE.Group;
-  headMesh: THREE.Mesh;
-  armorMeshes: THREE.Mesh[];
-  armorMat: THREE.MeshStandardMaterial;
-  coreMat: THREE.MeshStandardMaterial;
-  visorMat: THREE.MeshStandardMaterial;
-  hpBarGroup: THREE.Group;
-  shieldFill: THREE.Mesh;
-  healthFill: THREE.Mesh;
-  weaponGroup: THREE.Group;
-  muzzleMesh: THREE.Mesh;
-  muzzleMat: THREE.MeshBasicMaterial;
-  shield: number;
-  maxShield: number;
-  health: number;
-  maxHealth: number;
-  pos: THREE.Vector3;
-  vel: THREE.Vector3;
-  baseZ: number;
-  anchorX: number;
-  strafeDir: number;
-  zWeaveDir: number;
-  strafeSpeed: number;
-  dirTimer: number;
-  microStrafeCount: number;
-  crouchTimer: number;
-  isCrouching: boolean;
-  crouchAmount: number;
-  hitFlash: number;
-  firstHitTimeMs: number | null;
-  reloadedDuringKill: boolean;
-  aerialPhase: 'pad' | 'lift';
-  aerialTimer: number;
-  liftHoverTimer: number;
-  canShoot: boolean;
-  fireState: 'cooldown' | 'windup' | 'burst';
-  fireTimer: number;
-  burstShotsLeft: number;
-  shotIntervalTimer: number;
-  muzzleFlash: number;
-  aimPos: THREE.Vector3;
-}
-
-interface EnemyProjectile {
-  mesh: THREE.Mesh;
-  pos: THREE.Vector3;
-  prevPos: THREE.Vector3;
-  vel: THREE.Vector3;
-  damage: number;
-  life: number;
-  sourcePos: THREE.Vector3;
-}
-
-interface TracerBeam {
-  line: THREE.Line;
-  mat: THREE.LineBasicMaterial;
-  life: number;
-  maxLife: number;
-}
-
-interface WallDecal {
-  mesh: THREE.Mesh;
-  age: number;
-}
-
 export interface AimEngineCallbacks {
   onHudUpdate: (state: LiveHudState) => void;
   onSessionComplete: (result: SessionResult) => void;
   onPointerLockChange: (locked: boolean) => void;
   onWeaponChange: (weaponId: WeaponId) => void;
+  onEngineError?: (message: string) => void;
 }
 
 export class AimEngine {
@@ -304,15 +232,12 @@ export class AimEngine {
   private vmRecoilPitch = 0;
   private vmSwayTime = 0;
 
-  // Entities & visuals
+  // Entities & visuals (pooled GPU resources)
   private targets: TargetEntity[] = [];
   private nextTargetId = 1;
-  private tracers: TracerBeam[] = [];
+  private targetAssets = new TargetAssetPool();
+  private effectsPool!: EffectsPool;
   private recoilWallMesh: THREE.Mesh | null = null;
-  private wallDecals: WallDecal[] = [];
-  private decalGeo = new THREE.CircleGeometry(0.055, 10);
-  private decalMatRaw = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
-  private decalMatSmooth = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
   private liftBeamMesh: THREE.Mesh | null = null;
 
   // Session metrics
@@ -347,9 +272,6 @@ export class AimEngine {
 
   // Enemy combat & shooting dummy state
   private dummyFireMode: DummyFireMode;
-  private enemyProjectiles: EnemyProjectile[] = [];
-  private enemyBoltGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.72, 6);
-  private enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff4d4d });
   private losRaycaster = new THREE.Raycaster();
 
   private playerShield = 100;
@@ -376,14 +298,23 @@ export class AimEngine {
   private aimAssistActiveFactor = 0;
   private lastMouseMoveMs = 0;
 
-  // Loop & timing
+  // Loop, lifecycle & idle power-saving state
   private rafId: number | null = null;
+  private resizeObserver: ResizeObserver | null = null;
   private lastFrameTime = performance.now();
   private hudEmitAccum = 0;
   private fpsFrames = 0;
   private fpsAccum = 0;
   private currentFps = 60;
+  private needsRender = true;
+  private contextLost = false;
   private disposed = false;
+
+  // Scratch vectors to avoid per-frame GC allocations in hot loops
+  private _tmpRgt = new THREE.Vector3();
+  private _tmpUp = new THREE.Vector3();
+  private _tmpV1 = new THREE.Vector3();
+  private _tmpV2 = new THREE.Vector3();
 
   constructor(
     container: HTMLElement,
@@ -411,15 +342,27 @@ export class AimEngine {
     this.callbacks = callbacks;
     this.sound.setVolume(settings.soundVolume);
     this.ammo = initialWeapon.magSize;
-    this.enemyBoltGeo.rotateX(Math.PI / 2);
 
-    // Renderer
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    // Renderer (guarded against WebGL unavailability)
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+    } catch (err) {
+      this.disposed = true;
+      this.targetAssets.dispose();
+      this.sound.dispose();
+      const msg =
+        'WebGL 3D レンダラーを初期化できませんでした。ブラウザのハードウェアアクセラレーションが有効か確認してください。';
+      this.callbacks.onEngineError?.(msg);
+      throw err instanceof Error ? err : new Error(msg);
+    }
+
+    const initW = Math.max(1, container.clientWidth);
+    const initH = Math.max(1, container.clientHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(initW, initH);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     container.innerHTML = '';
@@ -431,12 +374,15 @@ export class AimEngine {
     this.scene.fog = new THREE.Fog(0x0b0f17, 36, 78);
 
     const vFov = apexFovToVerticalDeg(this.settings.fov);
-    const aspect = container.clientWidth / Math.max(1, container.clientHeight);
+    const aspect = initW / initH;
     this.playerPos.copy(this.getSpawnPos());
     this.camera = new THREE.PerspectiveCamera(vFov, aspect, 0.08, 120);
     this.camera.rotation.order = 'YXZ';
     this.camera.position.copy(this.playerPos);
     this.scene.add(this.camera);
+
+    // Pooled GPU effects (tracers, decals, enemy projectiles)
+    this.effectsPool = new EffectsPool(this.scene);
 
     // Viewmodel attached to camera
     this.viewmodelGroup = new THREE.Group();
@@ -444,14 +390,20 @@ export class AimEngine {
     this.muzzleLight = new THREE.PointLight(0xffb454, 0, 5);
     this.muzzleLight.position.set(0.18, -0.14, -0.85);
     this.camera.add(this.muzzleLight);
-    this.buildViewmodel(initialWeapon);
+    buildWeaponViewmodel(this.viewmodelGroup, initialWeapon);
 
     // Build Arena & Targets
-    this.buildArena();
+    const arena = buildArenaScene(this.scene, this.modeId);
+    this.worldBoxes = arena.worldBoxes;
+    this.boxMeshes = arena.boxMeshes;
+    this.recoilWallMesh = arena.recoilWallMesh;
+    this.liftBeamMesh = arena.liftBeamMesh;
     this.spawnModeTargets();
 
     // Bind listeners
     this.bindEvents();
+    this.renderer.render(this.scene, this.camera);
+    this.needsRender = false;
     this.emitHud();
 
     // Start render loop
@@ -491,12 +443,13 @@ export class AimEngine {
     const active = this.getActiveWeapon();
     this.weaponId = active.id;
     this.ammo = Math.min(this.ammo, active.magSize);
-    this.buildViewmodel(active);
+    buildWeaponViewmodel(this.viewmodelGroup, active);
+    this.needsRender = true;
     this.emitHud();
   }
 
   public requestLock() {
-    if (this.disposed || this.sessionEnded) return;
+    if (this.disposed || this.sessionEnded || this.contextLost) return;
     const canvas = this.renderer.domElement;
     try {
       const maybePromise = (
@@ -508,11 +461,19 @@ export class AimEngine {
       ).requestPointerLock({ unadjustedMovement: true });
       if (maybePromise && typeof maybePromise.catch === 'function') {
         maybePromise.catch(() => {
-          canvas.requestPointerLock();
+          try {
+            canvas.requestPointerLock();
+          } catch {
+            // Ignore secondary pointer lock rejection
+          }
         });
       }
     } catch {
-      canvas.requestPointerLock();
+      try {
+        canvas.requestPointerLock();
+      } catch {
+        // Ignore pointer lock failure
+      }
     }
   }
 
@@ -520,6 +481,7 @@ export class AimEngine {
     this.settings = { ...next, keybinds: { ...next.keybinds } };
     this.sound.setVolume(next.soundVolume);
     this.updateCameraFov();
+    this.needsRender = true;
     this.emitHud();
   }
 
@@ -534,9 +496,13 @@ export class AimEngine {
       t.armorMat.color.setHex(cfg.threeColor);
       t.armorMat.emissive.setHex(cfg.threeColor);
       t.armorMat.emissiveIntensity = 0.25;
+      const shieldMat = t.shieldFill.material as THREE.MeshBasicMaterial;
+      shieldMat.color.setHex(cfg.threeColor);
       this.updateTargetBars(t);
     }
     this.showBanner(`アーマー変更: ${cfg.label}`, 'info');
+    this.needsRender = true;
+    this.emitHud();
   }
 
   public setDummyFireMode(mode: DummyFireMode) {
@@ -545,7 +511,7 @@ export class AimEngine {
     this.dummyFireMode = mode;
     this.syncTargetArmaments();
     if (mode === 'off') {
-      this.clearEnemyProjectiles();
+      this.effectsPool.clearEnemyProjectiles();
       this.playerIsRegenerating = false;
       this.damageFlashTimer = 0;
       this.damageIndicatorTimer = 0;
@@ -560,6 +526,7 @@ export class AimEngine {
     const label =
       mode === 'off' ? 'OFF' : mode === 'normal' ? 'NORMAL' : 'HARD';
     this.showBanner(`ダミー反撃: ${label}`, mode === 'off' ? 'info' : 'crack');
+    this.needsRender = true;
     this.emitHud();
   }
 
@@ -582,6 +549,7 @@ export class AimEngine {
         : 'エイムアシスト: OFF',
       enabled ? 'crack' : 'info'
     );
+    this.needsRender = true;
     this.emitHud();
   }
 
@@ -619,23 +587,6 @@ export class AimEngine {
     }
   }
 
-  private clearEnemyProjectiles() {
-    for (const p of this.enemyProjectiles) {
-      this.scene.remove(p.mesh);
-    }
-    this.enemyProjectiles = [];
-  }
-
-  private isAkimboWeapon(weapon: WeaponDefinition): boolean {
-    return (
-      weapon.id.includes('akimbo') || weapon.id === 'mozambique_shotgun'
-    );
-  }
-
-  private isHeatWeapon(weapon: WeaponDefinition): boolean {
-    return weapon.id === 'lstar_lmg';
-  }
-
   public setWeapon(weaponId: WeaponId) {
     const next = getWeaponOrFallback(this.weapons, weaponId);
     if (this.weaponId === next.id) return;
@@ -652,8 +603,9 @@ export class AimEngine {
     this.heatCoolDelay = 0;
     this.recoilShotIndex = 0;
     this.chokeProgress = 0;
-    this.buildViewmodel(next);
+    buildWeaponViewmodel(this.viewmodelGroup, next);
     this.callbacks.onWeaponChange(next.id);
+    this.needsRender = true;
     this.emitHud();
   }
 
@@ -666,11 +618,10 @@ export class AimEngine {
   }
 
   public clearRecoilWall() {
-    for (const d of this.wallDecals) {
-      this.scene.remove(d.mesh);
-    }
-    this.wallDecals = [];
+    this.effectsPool.clearWallDecals();
     this.showBanner('リコイル確認壁をクリアしました', 'info');
+    this.needsRender = true;
+    this.emitHud();
   }
 
   public finishFiringRangeAndReport() {
@@ -692,16 +643,37 @@ export class AimEngine {
     this.ttkListMs = [];
     this.smoothingTriggeredShots = 0;
     this.totalPrimaryShots = 0;
+
+    // Weapon & recoil state (full reset including previously leaked fields)
     this.ammo = this.getActiveWeapon().magSize;
     this.isReloading = false;
     this.reloadTimer = 0;
+    this.fireCooldown = 0;
     this.burstRemaining = 0;
     this.burstQueued = false;
     this.nemesisCharge = 0;
+    this.timeSinceNemesisBurst = 10;
     this.heatLevel = 0;
     this.isOverheated = false;
     this.heatCoolDelay = 0;
+    this.isMouseDown = false;
+    this.shotQueued = false;
+    this.isAds = false;
+    this.adsBlend = 0;
+    this.chokeProgress = 0;
     this.recoilShotIndex = 0;
+    this.timeSinceLastShot = 1;
+    this.pendingRecoilRecoveryPitch = 0;
+    this.yawSamples = [];
+    this.smoothedYawSpeed = 0;
+    this.currentSmoothingFactor = 0;
+    this.muzzleLight.intensity = 0;
+    this.muzzleFlashTimer = 0;
+    this.vmRecoilZ = 0;
+    this.vmRecoilPitch = 0;
+    this.vmSwayTime = 0;
+
+    // Player movement & camera state
     this.playerPos.copy(this.getSpawnPos());
     this.playerVel.set(0, 0, 0);
     this.jumpOffsetY = 0;
@@ -716,6 +688,7 @@ export class AimEngine {
     this.tapStrafeFeedbackTimer = 0;
     this.lastYawDelta = 0;
     this.lastDirPress = null;
+    this.activeInputs.clear();
     this.isMantling = false;
     this.mantleBox = null;
     this.mantleElapsed = 0;
@@ -767,6 +740,12 @@ export class AimEngine {
     this.cameraRoll = 0;
     this.yaw = 0;
     this.pitch = 0;
+    this.movementState = 'stand';
+    this.camera.position.copy(this.playerPos);
+    this.camera.rotation.set(0, 0, 0);
+    this.updateCameraFov();
+
+    // Combat, AA & HUD ephemeral state
     this.playerShield = this.playerMaxShield;
     this.playerHealth = this.playerMaxHealth;
     this.playerRegenDelay = 0;
@@ -780,11 +759,21 @@ export class AimEngine {
     this.aimAssistTargetId = null;
     this.aimAssistActiveFactor = 0;
     this.lastMouseMoveMs = 0;
-    this.clearEnemyProjectiles();
+    this.hitMarker = null;
+    this.hitMarkerTimer = 0;
+    this.bannerMessage = null;
+    this.bannerTimer = 0;
     this.damagePopups = [];
     this.stackingDamage.clear();
+
+    // Clear all pooled scene visuals
+    this.effectsPool.clearEnemyProjectiles();
+    this.effectsPool.clearTracers();
+    this.effectsPool.clearWallDecals();
+
     this.clearTargets();
     this.spawnModeTargets();
+    this.needsRender = true;
     this.emitHud();
   }
 
@@ -803,6 +792,7 @@ export class AimEngine {
   }
 
   public dispose() {
+    if (this.disposed) return;
     this.disposed = true;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
@@ -810,614 +800,26 @@ export class AimEngine {
     }
     this.unbindEvents();
     if (document.pointerLockElement === this.renderer.domElement) {
-      document.exitPointerLock();
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore pointer lock exit errors during teardown
+      }
     }
-    this.clearEnemyProjectiles();
-    this.enemyBoltGeo.dispose();
-    this.enemyBoltMat.dispose();
-    this.decalGeo.dispose();
-    this.decalMatRaw.dispose();
-    this.decalMatSmooth.dispose();
+    this.clearTargets();
+    this.effectsPool.dispose();
+    this.targetAssets.dispose();
+    disposeObject3D(this.scene, { includeShared: true });
+    this.scene.clear();
+    this.sound.dispose();
     this.renderer.dispose();
     this.container.innerHTML = '';
-  }
-
-  private buildArena() {
-    const hemi = new THREE.HemisphereLight(0xcbe8ff, 0x161b26, 0.95);
-    this.scene.add(hemi);
-
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
-    keyLight.position.set(12, 24, 14);
-    this.scene.add(keyLight);
-
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
-    rimLight.position.set(-16, 12, -24);
-    this.scene.add(rimLight);
-
-    const floorGeo = new THREE.PlaneGeometry(76, 92);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x131924,
-      roughness: 0.88,
-      metalness: 0.12,
-    });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    this.scene.add(floor);
-
-    const grid = new THREE.GridHelper(76, 38, 0x2a3b52, 0x1b2434);
-    grid.position.y = 0.01;
-    this.scene.add(grid);
-
-    const distMarkers = [
-      { z: -3, color: 0xf43f5e },
-      { z: -8, color: 0x38bdf8 },
-      { z: -18, color: 0x00f5d4 },
-      { z: -28, color: 0xa855f7 },
-    ];
-    for (const m of distMarkers) {
-      const strip = new THREE.Mesh(
-        new THREE.PlaneGeometry(34, 0.12),
-        new THREE.MeshBasicMaterial({
-          color: m.color,
-          transparent: true,
-          opacity: 0.45,
-        })
-      );
-      strip.rotation.x = -Math.PI / 2;
-      strip.position.set(0, 0.02, m.z);
-      this.scene.add(strip);
-    }
-
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x18202e,
-      roughness: 0.92,
-      metalness: 0.08,
-    });
-
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(56, 16, 1), wallMat);
-    backWall.position.set(0, 8, -36);
-    this.scene.add(backWall);
-
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(1, 14, 56), wallMat);
-    leftWall.position.set(-22, 7, -10);
-    this.scene.add(leftWall);
-
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(1, 14, 56), wallMat);
-    rightWall.position.set(22, 7, -10);
-    this.scene.add(rightWall);
-
-    const accentBar = new THREE.Mesh(
-      new THREE.PlaneGeometry(54, 0.16),
-      new THREE.MeshBasicMaterial({ color: 0x26354a })
-    );
-    accentBar.position.set(0, 1.7, -35.4);
-    this.scene.add(accentBar);
-
-    const upperAccent = new THREE.Mesh(
-      new THREE.PlaneGeometry(54, 0.1),
-      new THREE.MeshBasicMaterial({ color: 0x1e2c40 })
-    );
-    upperAccent.position.set(0, 5.2, -35.4);
-    this.scene.add(upperAccent);
-
-    if (this.modeId !== 'movement_gym') {
-      const pillarMat = new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        roughness: 0.75,
-        metalness: 0.2,
-      });
-      [-11.8, 11.8].forEach((px) => {
-        const box = new THREE.Mesh(
-          new THREE.BoxGeometry(1.1, 1.25, 1.1),
-          pillarMat
-        );
-        box.position.set(px, 0.625, 5.2);
-        this.scene.add(box);
-      });
-
-      const boxEdgeMat = new THREE.MeshBasicMaterial({
-        color: 0x00f5d4,
-        transparent: true,
-        opacity: 0.35,
-      });
-      const frontEdge = new THREE.Mesh(
-        new THREE.PlaneGeometry(22, 0.08),
-        boxEdgeMat
-      );
-      frontEdge.rotation.x = -Math.PI / 2;
-      frontEdge.position.set(0, 0.025, -1.5);
-      this.scene.add(frontEdge);
-    }
-
-    if (this.modeId === 'movement_gym') {
-      // 1. Central 3-height Superglide practice line (z = 4.5)
-      this.addClimbableBox('sg_low', -5.0, 4.5, 3.0, 1.1, 2.4, 0x00f5d4, true);
-      this.addClimbableBox('sg_mid', 0.0, 4.5, 3.0, 1.55, 2.4, 0xf59e0b, true);
-      this.addClimbableBox('sg_high', 5.0, 4.5, 3.0, 2.15, 2.4, 0xf43f5e, true);
-
-      // Floor distance markers behind the 3-height boxes (5m, 10m, 15m from rear edge z = 3.3)
-      [
-        { z: -1.7, color: 0x00f5d4 },
-        { z: -6.7, color: 0xf59e0b },
-        { z: -11.7, color: 0xf43f5e },
-      ].forEach((m) => {
-        const line = new THREE.Mesh(
-          new THREE.PlaneGeometry(15.0, 0.14),
-          new THREE.MeshBasicMaterial({
-            color: m.color,
-            transparent: true,
-            opacity: 0.55,
-          })
-        );
-        line.rotation.x = -Math.PI / 2;
-        line.position.set(0, 0.028, m.z);
-        this.scene.add(line);
-      });
-
-      // 2. Left Superglide Gap-Jump Course (x = -13.0, 4.4m clear gap / 5.7m from mantle point)
-      this.addClimbableBox('gap_step', -13.0, 7.6, 2.6, 0.85, 1.8, 0x38bdf8, true);
-      this.addClimbableBox('gap_takeoff', -13.0, 4.2, 4.0, 1.5, 1.6, 0x00f5d4, true);
-      this.addClimbableBox('gap_landing', -13.0, -2.8, 4.5, 1.45, 3.6, 0x22c55e, true);
-
-      const gapCaution = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.2, 4.3),
-        new THREE.MeshBasicMaterial({
-          color: 0xf43f5e,
-          transparent: true,
-          opacity: 0.22,
-          side: THREE.DoubleSide,
-        })
-      );
-      gapCaution.rotation.x = -Math.PI / 2;
-      gapCaution.position.set(-13.0, 0.03, 1.2);
-      this.scene.add(gapCaution);
-
-      // 3. Right Tap-Strafe Pillar Course (x = 12.0)
-      this.addClimbableBox('ts_launch', 12.0, 6.8, 2.8, 1.45, 2.2, 0x00f5d4, true);
-      this.addClimbableBox('ts_pillar_1', 12.0, 1.0, 2.0, 3.6, 2.0, 0xa855f7, true, true);
-      this.addClimbableBox('ts_pillar_2', 12.0, -6.0, 2.0, 3.6, 2.0, 0xa855f7, true, true);
-
-      // 4. Dedicated Wall-Bounce Walls (forms 3.4m corridor on right + left + head-on back wall; all climbable)
-      this.addClimbableBox('wb_wall_right', 17.2, 1.5, 0.8, 3.6, 8.0, 0xc084fc, true, true);
-      this.addClimbableBox('wb_wall_left', -17.8, 2.0, 0.8, 3.6, 7.5, 0xc084fc, true, true);
-      this.addClimbableBox('wb_wall_back', 11.5, -12.0, 6.0, 3.4, 0.8, 0xc084fc, true, true);
-
-      // 4b. Left-Back 2-Tier Wall-Climb High-Ground Tower (3.4m terrace + 4.4m max-climb roof)
-      this.addClimbableBox('climb_deck_mid', -13.0, -10.2, 5.0, 3.4, 3.0, 0x38bdf8, true, true);
-      this.addClimbableBox('climb_deck_high', -13.0, -13.2, 5.0, 4.4, 3.0, 0x22d3ee, true, true);
-
-      // 5. Back Chain-Superglide Crates
-      this.addClimbableBox('chain_left', -4.5, -8.5, 2.8, 1.25, 2.2, 0x38bdf8, true);
-      this.addClimbableBox('chain_mid', 0.5, -12.2, 2.8, 1.55, 2.2, 0xf59e0b, true);
-      this.addClimbableBox('chain_right', 5.5, -8.5, 2.8, 1.25, 2.2, 0x38bdf8, true);
-    }
-
-    if (this.modeId === 'firing_range') {
-      // Unobtrusive climbable crate + wall-bounce/climb panel on the right edge
-      this.addClimbableBox('fr_sg_crate', 7.4, 4.6, 2.2, 1.25, 2.0, 0xf59e0b, true);
-      this.addClimbableBox('fr_wb_wall', 9.8, 1.2, 0.8, 3.4, 4.6, 0xc084fc, true, true);
-
-      const rwGeo = new THREE.BoxGeometry(0.4, 5.6, 8.5);
-      const rwMat = new THREE.MeshStandardMaterial({
-        color: 0x222c3c,
-        roughness: 0.85,
-        metalness: 0.1,
-      });
-      const rw = new THREE.Mesh(rwGeo, rwMat);
-      rw.position.set(-12.5, 2.8, -5.5);
-      rw.userData = { isRecoilWall: true };
-      this.scene.add(rw);
-      this.recoilWallMesh = rw;
-
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.32, 0.38, 24),
-        new THREE.MeshBasicMaterial({
-          color: 0x00f5d4,
-          side: THREE.DoubleSide,
-        })
-      );
-      ring.rotation.y = Math.PI / 2;
-      ring.position.set(-12.28, 1.85, -5.5);
-      this.scene.add(ring);
-
-      const dot = new THREE.Mesh(
-        new THREE.CircleGeometry(0.06, 12),
-        new THREE.MeshBasicMaterial({ color: 0xf43f5e })
-      );
-      dot.rotation.y = Math.PI / 2;
-      dot.position.set(-12.27, 1.85, -5.5);
-      this.scene.add(dot);
-    }
-
-    if (this.modeId === 'aerial_arc') {
-      const padMat = new THREE.MeshBasicMaterial({
-        color: 0x22c55e,
-        side: THREE.DoubleSide,
-      });
-      [-7.5, 7.5].forEach((px) => {
-        const pad = new THREE.Mesh(new THREE.RingGeometry(0.65, 1.05, 24), padMat);
-        pad.rotation.x = -Math.PI / 2;
-        pad.position.set(px, 0.04, -12);
-        this.scene.add(pad);
-      });
-
-      const liftGeo = new THREE.CylinderGeometry(1.15, 1.35, 8.2, 20, 1, true);
-      const liftMat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.11,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      this.liftBeamMesh = new THREE.Mesh(liftGeo, liftMat);
-      this.liftBeamMesh.position.set(0, 4.1, -13);
-      this.scene.add(this.liftBeamMesh);
-    }
-  }
-
-  private addClimbableBox(
-    id: string,
-    cx: number,
-    cz: number,
-    width: number,
-    height: number,
-    depth: number,
-    trimHex: number,
-    climbable = true,
-    wallBounceable = true
-  ) {
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: climbable ? 0x1e293b : 0x162032,
-      roughness: 0.78,
-      metalness: 0.22,
-    });
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(width, height, depth),
-      bodyMat
-    );
-    mesh.position.set(cx, height / 2, cz);
-    mesh.userData = { isWorldBox: true, boxId: id };
-    this.scene.add(mesh);
-    this.boxMeshes.push(mesh);
-
-    // Subtle top pad + bright glowing perimeter ledge trim for instant readability
-    const topPad = new THREE.Mesh(
-      new THREE.PlaneGeometry(width - 0.14, depth - 0.14),
-      new THREE.MeshBasicMaterial({
-        color: trimHex,
-        transparent: true,
-        opacity: climbable ? 0.12 : 0.06,
-      })
-    );
-    topPad.rotation.x = -Math.PI / 2;
-    topPad.position.set(cx, height + 0.012, cz);
-    this.scene.add(topPad);
-
-    const trimMat = new THREE.MeshBasicMaterial({
-      color: trimHex,
-      transparent: true,
-      opacity: climbable ? 0.9 : 0.55,
-    });
-    const t = 0.075;
-    const edgeY = height + 0.016;
-    const north = new THREE.Mesh(new THREE.PlaneGeometry(width, t), trimMat);
-    north.rotation.x = -Math.PI / 2;
-    north.position.set(cx, edgeY, cz - depth / 2 + t / 2);
-    const south = new THREE.Mesh(new THREE.PlaneGeometry(width, t), trimMat);
-    south.rotation.x = -Math.PI / 2;
-    south.position.set(cx, edgeY, cz + depth / 2 - t / 2);
-    const west = new THREE.Mesh(new THREE.PlaneGeometry(t, depth), trimMat);
-    west.rotation.x = -Math.PI / 2;
-    west.position.set(cx - width / 2 + t / 2, edgeY, cz);
-    const east = new THREE.Mesh(new THREE.PlaneGeometry(t, depth), trimMat);
-    east.rotation.x = -Math.PI / 2;
-    east.position.set(cx + width / 2 - t / 2, edgeY, cz);
-    this.scene.add(north, south, west, east);
-
-    // Glowing horizontal indicator band at eye/jump height for tall Wall-Bounce/Climb surfaces
-    if (wallBounceable && height >= 2.6) {
-      const wbBand = new THREE.Mesh(
-        new THREE.BoxGeometry(width + 0.02, 0.1, depth + 0.02),
-        new THREE.MeshBasicMaterial({
-          color: trimHex,
-          transparent: true,
-          opacity: 0.75,
-        })
-      );
-      wbBand.position.set(cx, Math.min(1.65, height - 0.35), cz);
-      this.scene.add(wbBand);
-    }
-
-    this.worldBoxes.push({
-      id,
-      minX: cx - width / 2,
-      maxX: cx + width / 2,
-      minZ: cz - depth / 2,
-      maxZ: cz + depth / 2,
-      topY: height,
-      climbable,
-      wallBounceable,
-    });
-  }
-
-  private buildViewmodel(weapon: WeaponDefinition) {
-    while (this.viewmodelGroup.children.length > 0) {
-      this.viewmodelGroup.remove(this.viewmodelGroup.children[0]);
-    }
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2532,
-      roughness: 0.45,
-      metalness: 0.65,
-    });
-    const accentMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(weapon.accentColor),
-      emissive: new THREE.Color(weapon.accentColor),
-      emissiveIntensity: 0.45,
-      roughness: 0.3,
-    });
-    const barrelMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.35,
-      metalness: 0.85,
-    });
-
-    const isAkimbo = this.isAkimboWeapon(weapon);
-
-    if (weapon.id === 'bocek_marksman') {
-      // Sleek Compound Bow viewmodel with slim limbs, cam wheels, and hollow sight ring
-      const riser = new THREE.Mesh(
-        new THREE.BoxGeometry(0.02, 0.16, 0.03),
-        bodyMat
-      );
-      const upperLimb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.014, 0.14, 0.022),
-        barrelMat
-      );
-      upperLimb.position.set(0, 0.13, 0.035);
-      upperLimb.rotation.x = 0.42;
-      const lowerLimb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.014, 0.14, 0.022),
-        barrelMat
-      );
-      lowerLimb.position.set(0, -0.13, 0.035);
-      lowerLimb.rotation.x = -0.42;
-      const upperCam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.018, 0.012, 12),
-        accentMat
-      );
-      upperCam.rotation.z = Math.PI / 2;
-      upperCam.position.set(0, 0.19, 0.065);
-      const lowerCam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.018, 0.012, 12),
-        accentMat
-      );
-      lowerCam.rotation.z = Math.PI / 2;
-      lowerCam.position.set(0, -0.19, 0.065);
-      const arrow = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0035, 0.0035, 0.42, 8),
-        accentMat
-      );
-      arrow.rotation.x = Math.PI / 2;
-      arrow.position.set(-0.016, -0.01, -0.15);
-      const sightRing = new THREE.Mesh(
-        new THREE.TorusGeometry(0.016, 0.0022, 8, 20),
-        accentMat
-      );
-      sightRing.position.set(-0.018, 0.025, -0.02);
-      this.viewmodelGroup.add(
-        riser,
-        upperLimb,
-        lowerLimb,
-        upperCam,
-        lowerCam,
-        arrow,
-        sightRing
-      );
-    } else if (weapon.archetype === 'smg') {
-      const receiver = new THREE.Mesh(
-        new THREE.BoxGeometry(0.068, 0.085, 0.38),
-        bodyMat
-      );
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.014, 0.014, 0.22, 10),
-        barrelMat
-      );
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.012, -0.26);
-      const rail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.032, 0.018, 0.28),
-        accentMat
-      );
-      rail.position.set(0, 0.048, -0.02);
-      const mag = new THREE.Mesh(
-        new THREE.BoxGeometry(0.036, 0.14, 0.042),
-        barrelMat
-      );
-      mag.position.set(0, -0.09, -0.06);
-      mag.rotation.x = 0.18;
-      this.viewmodelGroup.add(receiver, barrel, rail, mag);
-    } else if (weapon.archetype === 'ar') {
-      const receiver = new THREE.Mesh(
-        new THREE.BoxGeometry(0.065, 0.088, 0.48),
-        bodyMat
-      );
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.013, 0.015, 0.32, 10),
-        barrelMat
-      );
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.015, -0.34);
-      const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.07, 0.016, 0.34),
-        accentMat
-      );
-      stripe.position.set(0, 0.025, -0.04);
-      const sightFrame = new THREE.Mesh(
-        new THREE.BoxGeometry(0.044, 0.034, 0.05),
-        barrelMat
-      );
-      sightFrame.position.set(0, 0.062, 0.02);
-      this.viewmodelGroup.add(receiver, barrel, stripe, sightFrame);
-    } else if (weapon.archetype === 'lmg') {
-      const receiver = new THREE.Mesh(
-        new THREE.BoxGeometry(0.095, 0.105, 0.52),
-        bodyMat
-      );
-      const shroud = new THREE.Mesh(
-        new THREE.BoxGeometry(0.068, 0.058, 0.32),
-        barrelMat
-      );
-      shroud.position.set(0, 0.015, -0.36);
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.02, 0.42, 10),
-        barrelMat
-      );
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.015, -0.44);
-      const ammoBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.11, 0.115, 0.14),
-        barrelMat
-      );
-      ammoBox.position.set(-0.02, -0.085, -0.06);
-      const topRail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.078, 0.018, 0.42),
-        accentMat
-      );
-      topRail.position.set(0, 0.058, -0.04);
-      this.viewmodelGroup.add(receiver, shroud, barrel, ammoBox, topRail);
-    } else if (weapon.archetype === 'marksman') {
-      const receiver = new THREE.Mesh(
-        new THREE.BoxGeometry(0.058, 0.082, 0.52),
-        bodyMat
-      );
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.012, 0.014, 0.44, 10),
-        barrelMat
-      );
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.016, -0.42);
-      const opticTube = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.02, 0.022, 0.16, 12),
-        barrelMat
-      );
-      opticTube.rotation.x = Math.PI / 2;
-      opticTube.position.set(0, 0.068, -0.02);
-      const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.062, 0.014, 0.36),
-        accentMat
-      );
-      stripe.position.set(0, 0.02, -0.08);
-      this.viewmodelGroup.add(receiver, barrel, opticTube, stripe);
-    } else if (weapon.archetype === 'sniper') {
-      const receiver = new THREE.Mesh(
-        new THREE.BoxGeometry(0.064, 0.09, 0.56),
-        bodyMat
-      );
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.014, 0.017, 0.58, 10),
-        barrelMat
-      );
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.018, -0.52);
-      const muzzleBrake = new THREE.Mesh(
-        new THREE.BoxGeometry(0.042, 0.036, 0.07),
-        accentMat
-      );
-      muzzleBrake.position.set(0, 0.018, -0.82);
-      const scopeTube = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.026, 0.024, 0.24, 12),
-        barrelMat
-      );
-      scopeTube.rotation.x = Math.PI / 2;
-      scopeTube.position.set(0, 0.082, -0.05);
-      const scopeAccent = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.028, 0.028, 0.024, 12),
-        accentMat
-      );
-      scopeAccent.rotation.x = Math.PI / 2;
-      scopeAccent.position.set(0, 0.082, -0.16);
-      this.viewmodelGroup.add(
-        receiver,
-        barrel,
-        muzzleBrake,
-        scopeTube,
-        scopeAccent
-      );
-    } else if (weapon.archetype === 'pistol') {
-      const buildOnePistol = () => {
-        const g = new THREE.Group();
-        const slide = new THREE.Mesh(
-          new THREE.BoxGeometry(0.056, 0.075, 0.32),
-          bodyMat
-        );
-        const cyl = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.034, 0.034, 0.08, 12),
-          barrelMat
-        );
-        cyl.rotation.x = Math.PI / 2;
-        cyl.position.set(0, -0.01, -0.04);
-        const sight = new THREE.Mesh(
-          new THREE.BoxGeometry(0.02, 0.022, 0.24),
-          accentMat
-        );
-        sight.position.set(0, 0.045, -0.02);
-        g.add(slide, cyl, sight);
-        return g;
-      };
-      const rightGun = buildOnePistol();
-      this.viewmodelGroup.add(rightGun);
-      if (isAkimbo) {
-        const leftGun = buildOnePistol();
-        leftGun.position.set(-0.44, 0, 0);
-        this.viewmodelGroup.add(leftGun);
-      }
-    } else {
-      const buildOneShotgun = () => {
-        const g = new THREE.Group();
-        const frame = new THREE.Mesh(
-          new THREE.BoxGeometry(
-            isAkimbo ? 0.062 : 0.082,
-            isAkimbo ? 0.08 : 0.098,
-            isAkimbo ? 0.34 : 0.46
-          ),
-          bodyMat
-        );
-        const twinBarrel = new THREE.Mesh(
-          new THREE.BoxGeometry(
-            isAkimbo ? 0.052 : 0.068,
-            0.036,
-            isAkimbo ? 0.2 : 0.32
-          ),
-          barrelMat
-        );
-        twinBarrel.position.set(0, 0.022, isAkimbo ? -0.22 : -0.32);
-        const energySide = new THREE.Mesh(
-          new THREE.BoxGeometry(
-            isAkimbo ? 0.068 : 0.088,
-            0.018,
-            isAkimbo ? 0.22 : 0.32
-          ),
-          accentMat
-        );
-        energySide.position.set(0, 0.01, -0.06);
-        g.add(frame, twinBarrel, energySide);
-        return g;
-      };
-      const rightSg = buildOneShotgun();
-      this.viewmodelGroup.add(rightSg);
-      if (isAkimbo) {
-        const leftSg = buildOneShotgun();
-        leftSg.position.set(-0.44, 0, 0);
-        this.viewmodelGroup.add(leftSg);
-      }
-    }
-
-    this.viewmodelGroup.position.set(0.24, -0.22, -0.45);
   }
 
   private clearTargets() {
     for (const t of this.targets) {
       this.scene.remove(t.group);
+      this.targetAssets.disposeTargetEntity(t);
     }
     this.targets = [];
   }
@@ -1450,211 +852,17 @@ export class AimEngine {
     x: number,
     z: number
   ): TargetEntity {
-    const id = this.nextTargetId++;
-    const armorCfg = ARMOR_TIERS[this.armorTier];
-    const canShoot = this.shouldTargetShoot(behavior);
-    const isCrimson =
-      behavior === 'combat_shooter' ||
-      (canShoot && this.dummyFireMode !== 'off');
-
-    const group = new THREE.Group();
-    const bodyRoot = new THREE.Group();
-    group.add(bodyRoot);
-
-    const coreMat = new THREE.MeshStandardMaterial({
-      color: 0x263144,
-      roughness: 0.55,
-      metalness: 0.35,
-    });
-    const armorMat = new THREE.MeshStandardMaterial({
-      color: armorCfg.threeColor,
-      emissive: armorCfg.threeColor,
-      emissiveIntensity: 0.28,
-      roughness: 0.35,
-      metalness: 0.45,
-    });
-    const visorMat = new THREE.MeshStandardMaterial({
-      color: isCrimson ? 0xf43f5e : 0xfef08a,
-      emissive: isCrimson ? 0xe11d48 : 0xfacc15,
-      emissiveIntensity: isCrimson ? 0.95 : 0.8,
-      roughness: 0.2,
-    });
-
-    const armorMeshes: THREE.Mesh[] = [];
-
-    const legGeo = new THREE.CylinderGeometry(0.11, 0.095, 0.82, 10);
-    const leftLeg = new THREE.Mesh(legGeo, coreMat);
-    leftLeg.position.set(-0.15, 0.41, 0);
-    leftLeg.userData = { targetId: id, isHead: false };
-    const rightLeg = new THREE.Mesh(legGeo, coreMat);
-    rightLeg.position.set(0.15, 0.41, 0);
-    rightLeg.userData = { targetId: id, isHead: false };
-
-    const torso = new THREE.Mesh(
-      new THREE.BoxGeometry(0.52, 0.68, 0.28),
-      coreMat
-    );
-    torso.position.set(0, 1.15, 0);
-    torso.userData = { targetId: id, isHead: false };
-
-    const chestPlate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.56, 0.44, 0.32),
-      armorMat
-    );
-    chestPlate.position.set(0, 1.22, 0);
-    chestPlate.userData = { targetId: id, isHead: false };
-    armorMeshes.push(chestPlate);
-
-    const armGeo = new THREE.BoxGeometry(0.15, 0.58, 0.16);
-    const leftArm = new THREE.Mesh(armGeo, armorMat);
-    leftArm.position.set(-0.37, 1.16, 0);
-    leftArm.userData = { targetId: id, isHead: false };
-    const rightArm = new THREE.Mesh(armGeo, armorMat);
-    rightArm.position.set(0.37, 1.16, 0);
-    rightArm.userData = { targetId: id, isHead: false };
-    armorMeshes.push(leftArm, rightArm);
-
-    const headMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.185, 16, 14),
-      visorMat
-    );
-    headMesh.position.set(0, 1.68, 0);
-    headMesh.userData = { targetId: id, isHead: true };
-
-    // Sleek 3D enemy rifle group (nested in bodyRoot so non-recursive player raycasts skip it)
-    const weaponGroup = new THREE.Group();
-    const gunBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x111827,
-      roughness: 0.45,
-      metalness: 0.72,
-    });
-    const gunRailMat = new THREE.MeshStandardMaterial({
-      color: 0xf43f5e,
-      emissive: 0xf43f5e,
-      emissiveIntensity: 0.75,
-      roughness: 0.3,
-    });
-    const receiver = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.11, 0.56),
-      gunBodyMat
-    );
-    receiver.position.set(0.3, 1.18, 0.3);
-    const barrel = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.018, 0.02, 0.24, 8),
-      gunBodyMat
-    );
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0.3, 1.19, 0.64);
-    const rail = new THREE.Mesh(
-      new THREE.BoxGeometry(0.09, 0.028, 0.42),
-      gunRailMat
-    );
-    rail.position.set(0.3, 1.24, 0.3);
-    const muzzleMat = new THREE.MeshBasicMaterial({ color: 0xff6b4a });
-    const muzzleMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.075, 10, 8),
-      muzzleMat
-    );
-    muzzleMesh.position.set(0.3, 1.19, 0.78);
-    muzzleMesh.visible = false;
-    weaponGroup.add(receiver, barrel, rail, muzzleMesh);
-    weaponGroup.visible = canShoot;
-
-    bodyRoot.add(
-      leftLeg,
-      rightLeg,
-      torso,
-      chestPlate,
-      leftArm,
-      rightArm,
-      headMesh,
-      weaponGroup
-    );
-
-    const hpBarGroup = new THREE.Group();
-    hpBarGroup.position.set(0, 2.15, 0);
-
-    const barBg = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.92, 0.14),
-      new THREE.MeshBasicMaterial({ color: 0x090d14, side: THREE.DoubleSide })
-    );
-    const shieldFill = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.86, 0.05),
-      new THREE.MeshBasicMaterial({
-        color: armorCfg.threeColor,
-        side: THREE.DoubleSide,
-      })
-    );
-    shieldFill.position.set(0, 0.032, 0.004);
-
-    const healthFill = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.86, 0.045),
-      new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide })
-    );
-    healthFill.position.set(0, -0.028, 0.004);
-
-    hpBarGroup.add(barBg, shieldFill, healthFill);
-    group.add(hpBarGroup);
-
-    group.position.set(x, 0, z);
-    this.scene.add(group);
-
-    const entity: TargetEntity = {
-      id,
+    const entity = this.targetAssets.createTargetEntity({
+      id: this.nextTargetId++,
       behavior,
-      group,
-      bodyRoot,
-      headMesh,
-      armorMeshes,
-      armorMat,
-      coreMat,
-      visorMat,
-      hpBarGroup,
-      shieldFill,
-      healthFill,
-      weaponGroup,
-      muzzleMesh,
-      muzzleMat,
-      shield: armorCfg.shieldHp,
-      maxShield: armorCfg.shieldHp,
-      health: armorCfg.healthHp,
-      maxHealth: armorCfg.healthHp,
-      pos: new THREE.Vector3(x, 0, z),
-      vel: new THREE.Vector3(),
-      baseZ: z,
-      anchorX: x,
-      strafeDir: Math.random() < 0.5 ? -1 : 1,
-      zWeaveDir: Math.random() < 0.5 ? -1 : 1,
-      strafeSpeed:
-        behavior === 'close_strafe'
-          ? 4.6
-          : behavior === 'combat_shooter'
-            ? 4.4
-            : behavior === 'mid_tracking'
-              ? 5.2
-              : behavior === 'flick_switch'
-                ? 2.8
-                : 0,
-      dirTimer: 0.45 + Math.random() * 0.65,
-      microStrafeCount: 0,
-      crouchTimer: 0.7 + Math.random() * 1.1,
-      isCrouching: false,
-      crouchAmount: 0,
-      hitFlash: 0,
-      firstHitTimeMs: null,
-      reloadedDuringKill: false,
-      aerialPhase: 'pad',
-      aerialTimer: 0.4,
-      liftHoverTimer: 0,
-      canShoot,
-      fireState: 'cooldown',
-      fireTimer: 1.1 + Math.random() * 0.9,
-      burstShotsLeft: 0,
-      shotIntervalTimer: 0,
-      muzzleFlash: 0,
-      aimPos: this.playerPos.clone(),
-    };
-
+      x,
+      z,
+      armorTier: this.armorTier,
+      dummyFireMode: this.dummyFireMode,
+      canShoot: this.shouldTargetShoot(behavior),
+      playerPos: this.playerPos,
+    });
+    this.scene.add(entity.group);
     this.targets.push(entity);
     return entity;
   }
@@ -2500,64 +1708,125 @@ export class AimEngine {
   private onResize = () => {
     if (this.disposed) return;
     const w = this.container.clientWidth;
-    const h = Math.max(1, this.container.clientHeight);
+    const h = this.container.clientHeight;
+    if (w <= 0 || h <= 0) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.needsRender = true;
+  };
+
+  private releaseAllTransientInputs() {
+    this.isMouseDown = false;
+    this.shotQueued = false;
+    this.burstQueued = false;
+    this.isAds = false;
+    this.isCrouchHoldActive = false;
+    this.isCrouchToggled = false;
+    this.isSliding = false;
+    this.isMantling = false;
+    this.mantleBox = null;
+    this.postMantleGlideTimer = 0;
+    this.postMantleLateTimer = 0;
+    this.lastJumpPressMs = 0;
+    this.lastCrouchPressMs = 0;
+    this.pendingSuperglideJumpMs = 0;
+    this.pendingSuperglideCrouchMs = 0;
+    this.superglideBoostTimer = 0;
+    this.superglideFovKick = 0;
+    this.superglideCrouchAirTimer = 0;
+    this.superglideJumpWasCoreWindow = false;
+    this.lastJumpOnlyMissMs = 0;
+    this.isWallClinging = false;
+    this.wallClingTimer = 0;
+    this.wallCoyoteTimer = 0;
+    this.wallJumpBufferTimer = 0;
+    this.wallBounceCooldown = 0;
+    this.wallBounceBoostTimer = 0;
+    this.wasSlideJumpAir = false;
+    this.wallBouncedThisAir = false;
+    this.lastGroundJumpMs = 0;
+    this.isJumpFatiguedAir = false;
+    this.isWallClimbing = false;
+    this.wallClimbBox = null;
+    this.wallClimbNormalX = 0;
+    this.wallClimbNormalZ = 0;
+    this.wallClimbStamina = 1;
+    this.wallClimbElapsed = 0;
+    this.wallClimbStepTimer = 0;
+    this.wallClimbExhaustedThisAir = false;
+    this.tapStrafeFeedbackTimer = 0;
+    this.damageFlashTimer = 0;
+    this.damageIndicatorTimer = 0;
+    this.aimAssistTargetId = null;
+    this.aimAssistActiveFactor = 0;
+    this.lastMouseMoveMs = 0;
+    this.effectsPool.clearEnemyProjectiles();
+    this.lastYawDelta = 0;
+    this.lastDirPress = null;
+    this.activeInputs.clear();
+    this.needsRender = true;
+  }
+
+  private onWindowBlur = () => {
+    if (this.disposed) return;
+    this.releaseAllTransientInputs();
+    this.emitHud();
+  };
+
+  private onVisibilityChange = () => {
+    if (this.disposed) return;
+    if (document.hidden) {
+      this.releaseAllTransientInputs();
+      this.emitHud();
+    } else {
+      this.lastFrameTime = performance.now();
+      this.needsRender = true;
+    }
+  };
+
+  private onPointerLockError = () => {
+    if (this.disposed) return;
+    this.showBanner('視点ロックに失敗しました。もう一度クリックしてください', 'info');
+    this.emitHud();
+  };
+
+  private onWebGLContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.releaseAllTransientInputs();
+    if (document.pointerLockElement === this.renderer.domElement) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore
+      }
+    }
+    this.callbacks.onEngineError?.(
+      'グラフィックスコンテキスト（WebGL）が一時的に失われました。復帰を待機中か、ページを再読み込みしてください。'
+    );
+  };
+
+  private onWebGLContextRestored = () => {
+    if (this.disposed) return;
+    this.contextLost = false;
+    this.lastFrameTime = performance.now();
+    this.needsRender = true;
+    this.callbacks.onEngineError?.('');
+    this.emitHud();
   };
 
   private onPointerLockChange = () => {
     const locked = document.pointerLockElement === this.renderer.domElement;
     this.isPointerLocked = locked;
     if (!locked) {
-      this.isMouseDown = false;
-      this.isAds = false;
-      this.isCrouchHoldActive = false;
-      this.isCrouchToggled = false;
-      this.isSliding = false;
-      this.isMantling = false;
-      this.mantleBox = null;
-      this.postMantleGlideTimer = 0;
-      this.postMantleLateTimer = 0;
-      this.lastJumpPressMs = 0;
-      this.lastCrouchPressMs = 0;
-      this.pendingSuperglideJumpMs = 0;
-      this.pendingSuperglideCrouchMs = 0;
-      this.superglideBoostTimer = 0;
-      this.superglideFovKick = 0;
-      this.superglideCrouchAirTimer = 0;
-      this.superglideJumpWasCoreWindow = false;
-      this.lastJumpOnlyMissMs = 0;
-      this.isWallClinging = false;
-      this.wallClingTimer = 0;
-      this.wallCoyoteTimer = 0;
-      this.wallJumpBufferTimer = 0;
-      this.wallBounceCooldown = 0;
-      this.wallBounceBoostTimer = 0;
-      this.wasSlideJumpAir = false;
-      this.wallBouncedThisAir = false;
-      this.lastGroundJumpMs = 0;
-      this.isJumpFatiguedAir = false;
-      this.isWallClimbing = false;
-      this.wallClimbBox = null;
-      this.wallClimbNormalX = 0;
-      this.wallClimbNormalZ = 0;
-      this.wallClimbStamina = 1;
-      this.wallClimbElapsed = 0;
-      this.wallClimbStepTimer = 0;
-      this.wallClimbExhaustedThisAir = false;
-      this.tapStrafeFeedbackTimer = 0;
-      this.damageFlashTimer = 0;
-      this.damageIndicatorTimer = 0;
-      this.aimAssistTargetId = null;
-      this.aimAssistActiveFactor = 0;
-      this.lastMouseMoveMs = 0;
-      this.clearEnemyProjectiles();
-      this.lastYawDelta = 0;
-      this.lastDirPress = null;
-      this.activeInputs.clear();
-    } else if (!this.sessionActive && !this.sessionEnded) {
-      this.sessionActive = true;
+      this.releaseAllTransientInputs();
+    } else {
+      this.lastFrameTime = performance.now();
+      this.needsRender = true;
+      if (!this.sessionActive && !this.sessionEnded) {
+        this.sessionActive = true;
+      }
     }
     this.callbacks.onPointerLockChange(locked);
     this.emitHud();
@@ -2694,34 +1963,53 @@ export class AimEngine {
 
   private bindEvents() {
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('pointerlockerror', this.onPointerLockError);
     document.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('contextmenu', this.onContextMenu);
+    canvas.addEventListener('webglcontextlost', this.onWebGLContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onWebGLContextRestored);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.onResize());
+      this.resizeObserver.observe(this.container);
+    }
   }
 
   private unbindEvents() {
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('pointerlockerror', this.onPointerLockError);
     document.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
-    this.renderer.domElement.removeEventListener(
-      'contextmenu',
-      this.onContextMenu
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('contextmenu', this.onContextMenu);
+    canvas.removeEventListener('webglcontextlost', this.onWebGLContextLost);
+    canvas.removeEventListener(
+      'webglcontextrestored',
+      this.onWebGLContextRestored
     );
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
   }
 
   private startReload() {
     const weapon = this.getActiveWeapon();
-    if (this.isHeatWeapon(weapon)) return;
+    if (isHeatWeapon(weapon)) return;
     if (this.isReloading || this.ammo >= weapon.magSize) return;
     this.isReloading = true;
     this.reloadTimer = weapon.reloadSec;
@@ -2736,9 +2024,9 @@ export class AimEngine {
     }
   }
 
-  private fireShot(isFinalBurstRound = false) {
+  private fireShot(isFinalBurstRound = false, isContinuous = false) {
     const weapon = this.getActiveWeapon();
-    const isHeat = this.isHeatWeapon(weapon);
+    const isHeat = isHeatWeapon(weapon);
     if (this.isReloading || this.isOverheated) return;
     if (!isHeat && this.ammo <= 0) {
       this.startReload();
@@ -2763,15 +2051,27 @@ export class AimEngine {
       const rampFactor = weapon.hasRampUp
         ? 1 - this.nemesisCharge * 0.52
         : 1;
-      this.fireCooldown = Math.max(0.08, weapon.burstDelaySec * rampFactor);
+      this.fireCooldown = advanceFireCooldown(
+        this.fireCooldown,
+        Math.max(0.08, weapon.burstDelaySec * rampFactor),
+        isContinuous
+      );
     } else if (weapon.hasRampUp && weapon.burstCount === 1) {
       // Full-auto spin-up (e.g. Devotion LMG): starts ~44% RPM and ramps to 100% RPM
       this.nemesisCharge = Math.min(1, this.nemesisCharge + 0.085);
       this.timeSinceNemesisBurst = 0;
       const spinMult = 1 + (1 - this.nemesisCharge) * 1.25;
-      this.fireCooldown = (60 / weapon.rpm) * spinMult;
+      this.fireCooldown = advanceFireCooldown(
+        this.fireCooldown,
+        (60 / weapon.rpm) * spinMult,
+        isContinuous
+      );
     } else {
-      this.fireCooldown = 60 / weapon.rpm;
+      this.fireCooldown = advanceFireCooldown(
+        this.fireCooldown,
+        60 / weapon.rpm,
+        isContinuous
+      );
     }
 
     this.timeSinceLastShot = 0;
@@ -2827,7 +2127,7 @@ export class AimEngine {
       this.camera.quaternion
     );
 
-    const isAkimbo = this.isAkimboWeapon(weapon);
+    const isAkimbo = isAkimboWeapon(weapon);
     const muzzleX = isAkimbo
       ? this.totalPrimaryShots % 2 === 0
         ? -0.2
@@ -2897,7 +2197,7 @@ export class AimEngine {
         endPoint = hit.point.clone();
 
         if (hit.object.userData?.isRecoilWall) {
-          this.placeWallDecal(hit.point, smoothingActive);
+          this.effectsPool.placeWallDecal(hit.point, smoothingActive);
         } else if (hit.object.userData?.targetId) {
           const targetId = hit.object.userData.targetId as number;
           const isHead = Boolean(hit.object.userData.isHead);
@@ -2925,7 +2225,7 @@ export class AimEngine {
       }
 
       if (pellets === 1 || p % 2 === 0) {
-        this.spawnTracer(
+        this.effectsPool.spawnTracer(
           muzzleOrigin,
           endPoint,
           smoothingActive ? 0x00f5d4 : 0xfbbf24
@@ -3092,34 +2392,6 @@ export class AimEngine {
     }
   }
 
-  private placeWallDecal(point: THREE.Vector3, wasSmoothed: boolean) {
-    const mesh = new THREE.Mesh(
-      this.decalGeo,
-      wasSmoothed ? this.decalMatSmooth : this.decalMatRaw
-    );
-    mesh.position.copy(point);
-    mesh.position.x += 0.015;
-    mesh.rotation.y = Math.PI / 2;
-    this.scene.add(mesh);
-    this.wallDecals.push({ mesh, age: 0 });
-    if (this.wallDecals.length > 140) {
-      const oldest = this.wallDecals.shift();
-      if (oldest) this.scene.remove(oldest.mesh);
-    }
-  }
-
-  private spawnTracer(start: THREE.Vector3, end: THREE.Vector3, colorHex: number) {
-    const geo = new THREE.BufferGeometry().setFromPoints([start, end]);
-    const mat = new THREE.LineBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.72,
-    });
-    const line = new THREE.Line(geo, mat);
-    this.scene.add(line);
-    this.tracers.push({ line, mat, life: 0.055, maxLife: 0.055 });
-  }
-
   private spawnDamagePopup(
     targetId: number,
     worldPos: THREE.Vector3,
@@ -3197,18 +2469,25 @@ export class AimEngine {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.tick);
 
+    if (this.contextLost) {
+      this.lastFrameTime = now;
+      return;
+    }
+
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
-    this.fpsFrames++;
-    this.fpsAccum += dt;
-    if (this.fpsAccum >= 0.4) {
-      this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
-      this.fpsFrames = 0;
-      this.fpsAccum = 0;
-    }
+    const active = this.isPointerLocked && !this.sessionEnded;
 
-    if (this.isPointerLocked && !this.sessionEnded) {
+    if (active) {
+      this.fpsFrames++;
+      this.fpsAccum += dt;
+      if (this.fpsAccum >= 0.4) {
+        this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
+        this.fpsFrames = 0;
+        this.fpsAccum = 0;
+      }
+
       this.updateSmoothingTracker(now, dt);
       this.updatePlayerMovement(dt);
       this.updateWeaponState(dt);
@@ -3216,15 +2495,30 @@ export class AimEngine {
       this.updateAimAssist(dt, now);
       this.updateEnemyCombat(dt);
       this.updateSessionTimer(dt);
+      this.updateVisuals(dt);
+      this.renderer.render(this.scene, this.camera);
+      this.needsRender = false;
+
+      this.hudEmitAccum += dt;
+      if (this.hudEmitAccum >= 0.032) {
+        this.hudEmitAccum = 0;
+        this.emitHud();
+      }
+      return;
     }
 
-    this.updateVisuals(dt);
-    this.renderer.render(this.scene, this.camera);
-
-    this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.032) {
-      this.hudEmitAccum = 0;
-      this.emitHud();
+    // Paused / unlocked idle mode: finish fading tracers/popups, then render only on dirty changes
+    const hasActiveVisuals = this.updateVisuals(dt);
+    if (hasActiveVisuals || this.needsRender) {
+      this.renderer.render(this.scene, this.camera);
+      this.needsRender = false;
+      if (hasActiveVisuals) {
+        this.hudEmitAccum += dt;
+        if (this.hudEmitAccum >= 0.064) {
+          this.hudEmitAccum = 0;
+          this.emitHud();
+        }
+      }
     }
   };
 
@@ -3240,8 +2534,7 @@ export class AimEngine {
     for (const s of this.yawSamples) totalDeg += s.deg;
     const instantSpeed = totalDeg / (windowMs / 1000);
 
-    const alpha = Math.min(1, dt * 22);
-    this.smoothedYawSpeed += (instantSpeed - this.smoothedYawSpeed) * alpha;
+    this.smoothedYawSpeed = damp(this.smoothedYawSpeed, instantSpeed, 22, dt);
 
     const weapon = this.getActiveWeapon();
     const span = Math.max(
@@ -3941,7 +3234,7 @@ export class AimEngine {
     const holstered = this.isWallClimbing || this.isMantling;
 
     const adsTarget = this.isAds && !this.isReloading && !holstered ? 1 : 0;
-    this.adsBlend += (adsTarget - this.adsBlend) * Math.min(1, 18 * dt);
+    this.adsBlend = damp(this.adsBlend, adsTarget, 18, dt);
     this.updateCameraFov();
 
     if (
@@ -3968,7 +3261,7 @@ export class AimEngine {
       );
     }
 
-    if (this.isHeatWeapon(weapon)) {
+    if (isHeatWeapon(weapon)) {
       if (this.isOverheated) {
         this.reloadTimer -= dt;
         this.heatLevel = Math.max(
@@ -4014,9 +3307,10 @@ export class AimEngine {
     }
 
     if (this.pendingRecoilRecoveryPitch > 0.0001) {
-      const rec = this.pendingRecoilRecoveryPitch * Math.min(1, 11 * dt);
+      const nextPending = damp(this.pendingRecoilRecoveryPitch, 0, 11, dt);
+      const rec = this.pendingRecoilRecoveryPitch - nextPending;
       this.pitch = Math.max(-Math.PI / 2 + 0.04, this.pitch - rec);
-      this.pendingRecoilRecoveryPitch -= rec;
+      this.pendingRecoilRecoveryPitch = nextPending;
     }
 
     if (holstered) {
@@ -4025,28 +3319,48 @@ export class AimEngine {
       this.burstRemaining = 0;
     }
 
-    if (!this.isReloading && !holstered && this.fireCooldown <= 0) {
+    let shotsThisTick = 0;
+    while (
+      !this.isReloading &&
+      !this.isOverheated &&
+      !holstered &&
+      this.fireCooldown <= 0 &&
+      shotsThisTick < 2
+    ) {
       if (weapon.burstCount > 1) {
         if (this.burstRemaining > 0) {
           this.burstRemaining--;
           const isFinal = this.burstRemaining === 0 || this.ammo <= 1;
-          this.fireShot(isFinal);
+          this.fireShot(isFinal, true);
+          shotsThisTick++;
         } else if ((weapon.isAuto && this.isMouseDown) || this.burstQueued) {
+          const isContinuous = weapon.isAuto && this.isMouseDown && !this.burstQueued;
           this.burstQueued = false;
           const count = Math.min(weapon.burstCount, this.ammo);
           if (count > 0) {
             this.burstRemaining = count - 1;
             const isFinal = this.burstRemaining === 0;
-            this.fireShot(isFinal);
+            this.fireShot(isFinal, isContinuous);
+            shotsThisTick++;
           } else {
             this.startReload();
+            break;
           }
+        } else {
+          break;
         }
       } else if (weapon.isAuto && this.isMouseDown) {
-        this.fireShot();
+        const isContinuous = !this.shotQueued;
+        this.shotQueued = false;
+        this.fireShot(false, isContinuous);
+        shotsThisTick++;
       } else if (!weapon.isAuto && this.shotQueued) {
         this.shotQueued = false;
-        this.fireShot();
+        this.fireShot(false, false);
+        shotsThisTick++;
+        break;
+      } else {
+        break;
       }
     }
     if (!this.isMouseDown) {
@@ -4296,13 +3610,6 @@ export class AimEngine {
     }
   }
 
-  private wrapAngleRad(a: number): number {
-    let r = a;
-    while (r > Math.PI) r -= Math.PI * 2;
-    while (r < -Math.PI) r += Math.PI * 2;
-    return r;
-  }
-
   private updateAimAssist(dt: number, now: number) {
     if (
       !this.aimAssist.enabled ||
@@ -4342,17 +3649,16 @@ export class AimEngine {
 
     for (const t of this.targets) {
       const aimY = t.pos.y + 1.24 * (1 - t.crouchAmount * 0.24);
-      const aimPt = new THREE.Vector3(t.pos.x, aimY, t.pos.z);
-      const dx = aimPt.x - this.playerPos.x;
-      const dy = aimPt.y - this.playerPos.y;
-      const dz = aimPt.z - this.playerPos.z;
+      const dx = t.pos.x - this.playerPos.x;
+      const dy = aimY - this.playerPos.y;
+      const dz = t.pos.z - this.playerPos.z;
       const dist = Math.hypot(dx, dy, dz);
       if (dist < 1.8 || dist > 40.0) continue;
 
       const horizDist = Math.hypot(dx, dz);
       const targetYaw = Math.atan2(-dx, -dz);
       const targetPitch = Math.atan2(dy, Math.max(0.001, horizDist));
-      const errYaw = this.wrapAngleRad(targetYaw - this.yaw);
+      const errYaw = wrapAngleRad(targetYaw - this.yaw);
       const errPitch = targetPitch - this.pitch;
       const angDeg = Math.hypot(errYaw, errPitch) * (180 / Math.PI);
 
@@ -4363,8 +3669,8 @@ export class AimEngine {
 
       // Cover LOS check against solid boxes & walls
       if (this.boxMeshes.length > 0) {
-        const dir = new THREE.Vector3(dx, dy, dz).normalize();
-        this.losRaycaster.set(this.playerPos, dir);
+        this._tmpV1.set(dx, dy, dz).normalize();
+        this.losRaycaster.set(this.playerPos, this._tmpV1);
         this.losRaycaster.far = Math.max(0.1, dist - 0.1);
         if (this.losRaycaster.intersectObjects(this.boxMeshes, false).length > 0) {
           continue;
@@ -4403,7 +3709,7 @@ export class AimEngine {
       const s = this.aimAssist.strength;
       // 1. Rotational tracking (compensates frame-to-frame target angular motion)
       if (prevId === best.id) {
-        const dTargetYaw = this.wrapAngleRad(
+        const dTargetYaw = wrapAngleRad(
           best.targetYaw - this.aimAssistPrevYaw
         );
         const dTargetPitch = best.targetPitch - this.aimAssistPrevPitch;
@@ -4441,40 +3747,32 @@ export class AimEngine {
     origin: THREE.Vector3,
     isHard: boolean
   ) {
-    const dir = target.aimPos.clone().sub(origin);
-    if (dir.lengthSq() < 0.0001) return;
-    dir.normalize();
+    this._tmpV1.copy(target.aimPos).sub(origin);
+    if (this._tmpV1.lengthSq() < 0.0001) return;
+    this._tmpV1.normalize();
 
-    const refUp = new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(dir, refUp);
-    if (right.lengthSq() < 0.0001) right.set(1, 0, 0);
-    right.normalize();
-    const up = new THREE.Vector3().crossVectors(right, dir).normalize();
+    this._tmpUp.set(0, 1, 0);
+    this._tmpRgt.crossVectors(this._tmpV1, this._tmpUp);
+    if (this._tmpRgt.lengthSq() < 0.0001) this._tmpRgt.set(1, 0, 0);
+    this._tmpRgt.normalize();
+    this._tmpV2.crossVectors(this._tmpRgt, this._tmpV1).normalize();
 
     const spreadDeg = isHard ? 1.3 : 2.4;
     const angle = Math.random() * Math.PI * 2;
     const radius = Math.sqrt(Math.random()) * spreadDeg;
-    dir
-      .addScaledVector(right, Math.tan(Math.cos(angle) * radius * DEG2RAD))
-      .addScaledVector(up, Math.tan(Math.sin(angle) * radius * DEG2RAD))
+    this._tmpV1
+      .addScaledVector(this._tmpRgt, Math.tan(Math.cos(angle) * radius * DEG2RAD))
+      .addScaledVector(this._tmpV2, Math.tan(Math.sin(angle) * radius * DEG2RAD))
       .normalize();
 
     const speed = isHard ? 58 : 42;
-    const vel = dir.clone().multiplyScalar(speed);
-    const mesh = new THREE.Mesh(this.enemyBoltGeo, this.enemyBoltMat);
-    mesh.position.copy(origin);
-    mesh.lookAt(origin.clone().add(dir));
-    this.scene.add(mesh);
-
-    this.enemyProjectiles.push({
-      mesh,
-      pos: origin.clone(),
-      prevPos: origin.clone(),
-      vel,
-      damage: isHard ? 16 : 12,
-      life: 1.8,
-      sourcePos: target.pos.clone(),
-    });
+    this.effectsPool.spawnEnemyProjectile(
+      origin,
+      this._tmpV1,
+      speed,
+      isHard ? 16 : 12,
+      target.pos
+    );
   }
 
   private updateEnemyCombat(dt: number) {
@@ -4521,22 +3819,25 @@ export class AimEngine {
     const topY = this.jumpOffsetY + (crouching || this.isSliding ? 1.15 : 1.72);
     const botY = this.jumpOffsetY + 0.05;
 
-    for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
-      const p = this.enemyProjectiles[i];
+    const projectiles = this.effectsPool.getEnemyProjectiles();
+    for (let i = 0; i < projectiles.length; i++) {
+      const p = projectiles[i];
+      if (!p.active) continue;
+
       p.prevPos.copy(p.pos);
       p.pos.addScaledVector(p.vel, dt);
       p.life -= dt;
       p.mesh.position.copy(p.pos);
 
       // Cover raycast against solid world boxes & walls
-      const stepVec = p.pos.clone().sub(p.prevPos);
-      const segLen = stepVec.length();
+      this._tmpV1.copy(p.pos).sub(p.prevPos);
+      const segLen = this._tmpV1.length();
       if (segLen > 0.001 && this.boxMeshes.length > 0) {
-        this.losRaycaster.set(p.prevPos, stepVec.normalize());
+        this._tmpV1.divideScalar(segLen);
+        this.losRaycaster.set(p.prevPos, this._tmpV1);
         this.losRaycaster.far = segLen;
         if (this.losRaycaster.intersectObjects(this.boxMeshes, false).length > 0) {
-          this.scene.remove(p.mesh);
-          this.enemyProjectiles.splice(i, 1);
+          this.effectsPool.deactivateProjectile(p);
           continue;
         }
       }
@@ -4567,15 +3868,13 @@ export class AimEngine {
         );
         if (horizDist <= 0.36 && closestY >= botY && closestY <= topY) {
           this.applyPlayerDamage(p.damage, p.sourcePos);
-          this.scene.remove(p.mesh);
-          this.enemyProjectiles.splice(i, 1);
+          this.effectsPool.deactivateProjectile(p);
           continue;
         }
       }
 
       if (p.life <= 0 || p.pos.y < 0.02) {
-        this.scene.remove(p.mesh);
-        this.enemyProjectiles.splice(i, 1);
+        this.effectsPool.deactivateProjectile(p);
       }
     }
   }
@@ -4634,7 +3933,7 @@ export class AimEngine {
       this.playerInvulnTimer = 2.6;
       this.playerShield = this.playerMaxShield;
       this.playerHealth = this.playerMaxHealth;
-      this.clearEnemyProjectiles();
+      this.effectsPool.clearEnemyProjectiles();
       for (const t of this.targets) {
         t.fireState = 'cooldown';
         t.fireTimer = Math.max(t.fireTimer, 1.4);
@@ -4647,7 +3946,7 @@ export class AimEngine {
     this.sound.playIncomingHit(hadShield && !shieldBroke, shieldBroke, knocked);
   }
 
-  private updateVisuals(dt: number) {
+  private updateVisuals(dt: number): boolean {
     const moveSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     this.vmSwayTime += dt * (moveSpeed > 0.6 ? 9.5 : 2.2);
     const swayAmt = this.isAds ? 0.0018 : 0.0075;
@@ -4658,33 +3957,37 @@ export class AimEngine {
     this.vmRecoilPitch *= Math.exp(-16 * dt);
 
     const activeWeapon = this.getActiveWeapon();
-    const isAkimbo = this.isAkimboWeapon(activeWeapon);
+    const isAkimbo = isAkimboWeapon(activeWeapon);
     const isBocek = activeWeapon.id === 'bocek_marksman';
     const isSniper = activeWeapon.archetype === 'sniper';
-    const hipPos = isBocek
-      ? new THREE.Vector3(
-          0.28 - this.crouchBlend * 0.02,
-          -0.23 - this.crouchBlend * 0.02,
-          -0.48
-        )
-      : new THREE.Vector3(
-          (isAkimbo ? 0.22 : 0.24) - this.crouchBlend * 0.03,
-          -0.22 - this.crouchBlend * 0.025,
-          -0.46
-        );
-    const adsPos = isBocek
-      ? new THREE.Vector3(0.18, -0.2, -0.46 + this.chokeProgress * 0.03)
-      : isAkimbo
-        ? new THREE.Vector3(0.22, -0.18, -0.4)
-        : isSniper
-          ? new THREE.Vector3(0.0, -0.165, -0.34)
-          : new THREE.Vector3(0.0, -0.145, -0.34);
+
+    if (isBocek) {
+      this._tmpV1.set(
+        0.28 - this.crouchBlend * 0.02,
+        -0.23 - this.crouchBlend * 0.02,
+        -0.48
+      );
+      this._tmpV2.set(0.18, -0.2, -0.46 + this.chokeProgress * 0.03);
+    } else {
+      this._tmpV1.set(
+        (isAkimbo ? 0.22 : 0.24) - this.crouchBlend * 0.03,
+        -0.22 - this.crouchBlend * 0.025,
+        -0.46
+      );
+      if (isAkimbo) {
+        this._tmpV2.set(0.22, -0.18, -0.4);
+      } else if (isSniper) {
+        this._tmpV2.set(0.0, -0.165, -0.34);
+      } else {
+        this._tmpV2.set(0.0, -0.145, -0.34);
+      }
+    }
     const climbHide = this.isWallClimbing ? 0.16 : this.isMantling ? 0.12 : 0;
-    const vmPos = hipPos.lerp(adsPos, this.adsBlend);
-    vmPos.x += sx;
-    vmPos.y += sy - (this.isReloading ? 0.14 : 0) - climbHide;
-    vmPos.z += this.vmRecoilZ;
-    this.viewmodelGroup.position.copy(vmPos);
+    this._tmpV1.lerp(this._tmpV2, this.adsBlend);
+    this._tmpV1.x += sx;
+    this._tmpV1.y += sy - (this.isReloading ? 0.14 : 0) - climbHide;
+    this._tmpV1.z += this.vmRecoilZ;
+    this.viewmodelGroup.position.copy(this._tmpV1);
     const bocekCantZ = isBocek ? -(0.24 - this.adsBlend * 0.08) : 0;
     this.viewmodelGroup.rotation.set(
       this.vmRecoilPitch -
@@ -4696,50 +3999,51 @@ export class AimEngine {
         (1 - this.adsBlend) * this.crouchBlend * (this.isSliding ? 0.24 : 0.14)
     );
 
+    let hasActiveVisuals = false;
+
     if (this.muzzleFlashTimer > 0) {
+      hasActiveVisuals = true;
       this.muzzleFlashTimer -= dt;
       if (this.muzzleFlashTimer <= 0) {
         this.muzzleLight.intensity = 0;
       }
     }
 
-    for (let i = this.tracers.length - 1; i >= 0; i--) {
-      const tr = this.tracers[i];
-      tr.life -= dt;
-      if (tr.life <= 0) {
-        this.scene.remove(tr.line);
-        tr.line.geometry.dispose();
-        tr.mat.dispose();
-        this.tracers.splice(i, 1);
-      } else {
-        tr.mat.opacity = (tr.life / tr.maxLife) * 0.72;
-      }
+    if (this.effectsPool.updateTracers(dt)) {
+      hasActiveVisuals = true;
     }
 
     if (this.hitMarkerTimer > 0) {
+      hasActiveVisuals = true;
       this.hitMarkerTimer -= dt;
       if (this.hitMarkerTimer <= 0) {
         this.hitMarker = null;
       }
     }
     if (this.bannerTimer > 0) {
+      hasActiveVisuals = true;
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) {
         this.bannerMessage = null;
       }
     }
 
-    for (let i = this.damagePopups.length - 1; i >= 0; i--) {
-      this.damagePopups[i].age += dt;
-      if (this.damagePopups[i].age > 0.7) {
-        this.damagePopups.splice(i, 1);
+    if (this.damagePopups.length > 0) {
+      hasActiveVisuals = true;
+      for (let i = this.damagePopups.length - 1; i >= 0; i--) {
+        this.damagePopups[i].age += dt;
+        if (this.damagePopups[i].age > 0.7) {
+          this.damagePopups.splice(i, 1);
+        }
       }
     }
 
-    if (this.liftBeamMesh) {
+    if (this.liftBeamMesh && this.isPointerLocked) {
       const mat = this.liftBeamMesh.material as THREE.MeshBasicMaterial;
       mat.opacity = 0.08 + Math.sin(performance.now() * 0.005) * 0.04;
     }
+
+    return hasActiveVisuals;
   }
 
   private updateSessionTimer(dt: number) {
@@ -4836,7 +4140,7 @@ export class AimEngine {
       reloadProgress: this.isReloading
         ? 1 - Math.max(0, this.reloadTimer / weapon.reloadSec)
         : 0,
-      isHeatWeapon: this.isHeatWeapon(weapon),
+      isHeatWeapon: isHeatWeapon(weapon),
       heatLevel: this.heatLevel,
       isOverheated: this.isOverheated,
       isAds: this.isAds,
